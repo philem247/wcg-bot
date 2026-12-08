@@ -60,6 +60,8 @@ Environment variables (defined in `.env` and read from `config.js`):
 | `STALL_TIMEOUT_MS` | `180000` (3 min) | Force a reconnect if a game is running and nothing has dispatched for this long. `0` disables the watchdog — see Reliability below |
 | `SILENCE_TIMEOUT_MS` | `900000` (15 min) | Connected but zero notify traffic for this long, plus at least one Signal decrypt failure observed → treat as a deaf socket and attempt a non-destructive `uploadPreKeys()` repair. `0` disables it — see Reliability below |
 | `BUFFER_FLUSH_TIMEOUT_MS` | `60000` (1 min) | Force-flush baileys' initial post-connect event buffer if it's still held and no traffic has arrived by this long after connect. `0` disables it — see Reliability below |
+| `OUTBOX_PER_CHAT_GAP_MS` | `1500` | Minimum gap between sends to one chat, plus a random +/-500 ms jitter per send |
+| `OUTBOX_GLOBAL_PER_SECOND` | `2` | Global cap on outbound messages per second across all chats |
 | `MARK_ONLINE` | `false` | Announce this linked device as the active client on connect (`markOnlineOnConnect`). Left off by default — it makes the owner's phone lag by pulling presence/notification routing onto the bot's device |
 | `TRACE_LOG` | `false` | Verbose per-message diagnostic logging (inbound message, command parse, dispatch, send) — floods the console, only for actively diagnosing a routing problem |
 | `AUTO_RESTART_HOURS` | `0` | Periodically restart the whole process (clean reconnect) after this many hours. `0` disables it. Only enable on a host with a process supervisor (pm2/systemd) — on a bare panel host, exiting means the bot stays down until a human restarts it |

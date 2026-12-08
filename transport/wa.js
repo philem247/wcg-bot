@@ -664,8 +664,17 @@ export async function send(jid, payload) {
     } else {
       content = Array.isArray(mentions) && mentions.length > 0 ? { text, mentions } : { text };
     }
+    // Typing indicator for plain text only; presence failures never fail the send.
+    const typing = !react && !imagePath && typeof text === 'string';
+    if (typing) {
+      try {
+        await sock.sendPresenceUpdate('composing', jid);
+        await new Promise((r) => setTimeout(r, Math.min(1200, 300 + 8 * text.length)));
+      } catch {}
+    }
     const result = await sock.sendMessage(jid, content, quoted ? { quoted } : {});
     addSentId(sentIds, result?.key?.id);
+    if (typing) { try { await sock.sendPresenceUpdate('paused', jid); } catch {} }
   } catch (e) {
     logger?.error({ err: e }, `Failed to send message to ${jid}`);
     // Rethrow: the outbox (transport/outbox.js) retries a failed send once,

@@ -47,6 +47,10 @@ export const MARK_ONLINE = process.env.MARK_ONLINE === 'true';
 // primary diagnostic for a recurring production hang — enable to diagnose,
 // leave off to avoid flooding logs.
 export const TRACE_LOG = process.env.TRACE_LOG === 'true';
+// Outbound pacing (transport/outbox.js): per-chat gap (jittered +/-500ms) and
+// global sends per second. Slower = more human, less ban risk.
+export const OUTBOX_PER_CHAT_GAP_MS = envNum('OUTBOX_PER_CHAT_GAP_MS', 1500);
+export const OUTBOX_GLOBAL_PER_SECOND = envNum('OUTBOX_GLOBAL_PER_SECOND', 2);
 export const SESSION_ID = process.env.SESSION_ID ?? '';
 export const SESSION_DIR = envStr('SESSION_DIR', 'session');
 // Force a reconnect when a game is running but no message has dispatched for

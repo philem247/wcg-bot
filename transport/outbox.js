@@ -12,12 +12,20 @@ const QUEUE_CAP = 50
 // ponytail: fixed threshold, not a constructor param — same reasoning as QUEUE_CAP.
 const COSMETIC_QUEUE_THRESHOLD = 5
 
-export function createOutbox({ sendFn, logger, isReady = () => true, perChatGapMs = 400, globalPerSecond = 8, maxConcurrent = 4 }) {
+// ponytail: fixed cap on a merged burst, same reasoning as QUEUE_CAP.
+const MERGE_MAX_CHARS = 1500
+
+// Plain text only: merging anything else would change what the message means.
+const mergeable = (m) => typeof m.text === 'string' && !m.imagePath && !m.react && !m.quoted && m.kind !== 'turn'
+
+export function createOutbox({ sendFn, logger, isReady = () => true, perChatGapMs = 1500, jitterMs = 500, globalPerSecond = 2, maxConcurrent = 2, random = Math.random }) {
   // ponytail: queues/lastSentAt entries are never removed for a jid that goes
   // idle (same unbounded-but-bounded-by-distinct-jids pattern as router.js's
   // `starters` map) — fine at group-chat scale, revisit if jid churn is high.
   const queues = new Map() // jid -> [{ text, mentions, quoted, react, kind, notBefore, attempts }]
   const lastSentAt = new Map() // jid -> ms timestamp of last dispatch
+  const gapAfter = new Map() // jid -> jittered gap chosen at last dispatch
+  let lastServed // jid dispatched last, for fair rotation in pickNext
   const inFlightChats = new Set()
   let inFlightCount = 0
   let tokens = globalPerSecond
@@ -63,11 +71,16 @@ export function createOutbox({ sendFn, logger, isReady = () => true, perChatGapM
   }
 
   function pickNext(now) {
-    for (const [jid, q] of queues) {
+    // Start after the last-served chat so early chats can't starve later ones.
+    const jids = [...queues.keys()]
+    const start = jids.indexOf(lastServed) + 1
+    for (let n = 0; n < jids.length; n++) {
+      const jid = jids[(start + n) % jids.length]
+      const q = queues.get(jid)
       if (q.length === 0) continue
       if (inFlightChats.has(jid)) continue // never two in flight for the same chat
       const last = lastSentAt.get(jid)
-      if (last !== undefined && now - last < perChatGapMs) continue
+      if (last !== undefined && now - last < (gapAfter.get(jid) ?? perChatGapMs)) continue
       if (dueIndex(q, now) === -1) continue
       return jid
     }
@@ -76,10 +89,25 @@ export function createOutbox({ sendFn, logger, isReady = () => true, perChatGapM
 
   function dispatch(jid, now) {
     const q = queues.get(jid)
-    const msg = q.splice(dueIndex(q, now), 1)[0]
+    const at = dueIndex(q, now)
+    const msg = q.splice(at, 1)[0]
+    if (mergeable(msg)) {
+      // Absorb following due plain texts into one send; stop at the first
+      // non-mergeable due entry so order is kept.
+      while (at < q.length) {
+        const nx = q[at]
+        if (nx.notBefore !== undefined && nx.notBefore > now) { break }
+        if (!mergeable(nx) || msg.text.length + 2 + nx.text.length > MERGE_MAX_CHARS) break
+        msg.text += '\n\n' + nx.text
+        msg.mentions = [...new Set([...(msg.mentions || []), ...(nx.mentions || [])])]
+        q.splice(at, 1)
+      }
+    }
     inFlightChats.add(jid)
     inFlightCount++
     lastSentAt.set(jid, now)
+    gapAfter.set(jid, Math.max(0, perChatGapMs + (random() * 2 - 1) * jitterMs))
+    lastServed = jid
 
     // Race sendFn against a 30s timeout so a hanging baileys send can't
     // permanently block this chat's queue. The timeout fires an error that

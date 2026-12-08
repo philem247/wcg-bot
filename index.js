@@ -11,7 +11,7 @@ import { startLagMonitor } from './lag-monitor.js';
 import { loadDictionary } from './engine/dictionary.js';
 import { loadBank } from './engine/bank.js';
 import { createScheduler } from './engine/tick.js';
-import { PHONE_NUMBER, OWNER, LOG_LEVEL, SESSION_DIR, QUIET_SIGNAL_NOISE, AUTO_RESTART_HOURS, TRACE_LOG } from './config.js';
+import { PHONE_NUMBER, OWNER, LOG_LEVEL, SESSION_DIR, QUIET_SIGNAL_NOISE, AUTO_RESTART_HOURS, TRACE_LOG, OUTBOX_PER_CHAT_GAP_MS, OUTBOX_GLOBAL_PER_SECOND } from './config.js';
 
 const bootStart = Date.now();
 
@@ -81,7 +81,7 @@ setTrafficProbe(() => [...games.values()].some(g => g.state === 'playing' || (g.
 // send() is direct network I/O; the outbox paces/queues everything in front of it
 // so no single game's sends can blow past WhatsApp's rate limit or starve another
 // chat. See transport/outbox.js.
-const outbox = createOutbox({ sendFn: send, logger, isReady: isConnected });
+const outbox = createOutbox({ sendFn: send, logger, isReady: isConnected, perChatGapMs: OUTBOX_PER_CHAT_GAP_MS, globalPerSecond: OUTBOX_GLOBAL_PER_SECOND });
 outbox.start();
 
 const router = createRouter({ dict, games, enqueue: outbox.enqueue, logger, getGroupAdmins, db, bank, resolvePn });
