@@ -458,51 +458,66 @@ const tests = [
     },
   },
   {
-    name: 'ttt_move: faded marks only for players holding 3, "Fading next" line, mover mentioned',
+    name: 'ttt_move: plain board (free digit, cross, circle), no faded symbols or "Fading next" line, mover mentioned',
     fn: () => {
       const cells = Array(9).fill(null)
       for (const c of [1, 2, 4]) cells[c - 1] = 'x'
       for (const c of [5, 9]) cells[c - 1] = 'o'
-      const ev = { type: 'ttt_move', cells, fading: [{ mark: 'x', cell: 1 }], players: { x: P1, o: P2 }, mover: P2, mark: 'o', moves: 5 }
+      const ev = { type: 'ttt_move', cells, players: { x: P1, o: P2 }, mover: P2, mark: 'o', moves: 5 }
       const r = render(ev)
-      assert.equal(r.text, '*TicTacToe*\n✖️ ❌ 3️⃣\n❌ ⭕ 6️⃣\n7️⃣ 8️⃣ ⭕\nFading next: ✖️ at 1\nYour move, @222222222 (⭕) - send 1-9')
+      assert.equal(r.text, '*TicTacToe*\n❌ ❌ 3️⃣\n❌ ⭕ 6️⃣\n7️⃣ 8️⃣ ⭕\nYour move, @222222222 (⭕) - send 1-9')
+      assert.doesNotMatch(r.text, /✖️|🔘|Fading/)
       assert.deepEqual(r.mentions, [P2])
-    },
-  },
-  {
-    name: 'ttt_move: both players full shows both fading marks; no line when none fading',
-    fn: () => {
-      const cells = Array(9).fill(null)
-      for (const c of [3, 4, 7]) cells[c - 1] = 'x'
-      for (const c of [2, 5, 8]) cells[c - 1] = 'o'
-      const r = render({ type: 'ttt_move', cells, fading: [{ mark: 'x', cell: 3 }, { mark: 'o', cell: 2 }], players: { x: P1, o: P2 }, mover: P1, mark: 'x', moves: 6 })
-      assert.match(r.text, /Fading next: ✖️ at 3, 🔘 at 2/)
-      assert.match(r.text, /🔘/)
-      const none = render({ type: 'ttt_move', cells: Array(9).fill(null), fading: [], players: { x: P1, o: P2 }, mover: P1, mark: 'x', moves: 0 })
-      assert.doesNotMatch(none.text, /Fading/)
+      const none = render({ type: 'ttt_move', cells: Array(9).fill(null), players: { x: P1, o: P2 }, mover: P1, mark: 'x', moves: 0 })
       assert.match(none.text, /1️⃣ 2️⃣ 3️⃣/)
     },
   },
   {
-    name: 'ttt_over: win, timeout, cap; bot is named not mentioned; tournament cap wording; terminated texts',
+    name: 'ttt_over: won final board shows normal marks (winner oldest mark not faded); win, timeout; bot named not mentioned; terminated texts',
     fn: () => {
-      const base = { cells: Array(9).fill(null), fading: [], players: { x: P1, o: 'bot' }, moves: 7 }
+      const cells = ['x', 'x', 'x', 'o', 'o', null, null, null, null]
+      const base = { cells, players: { x: P1, o: 'bot' }, moves: 5 }
       const win = render({ type: 'ttt_over', ...base, winner: P1, loser: 'bot', reason: 'line' })
       assert.match(win.text, /@111111111 wins/)
+      assert.match(win.text, /❌ ❌ ❌\n⭕ ⭕ 6️⃣/)
+      assert.doesNotMatch(win.text, /✖️|🔘/)
       assert.deepEqual(win.mentions, [P1])
       const to = render({ type: 'ttt_over', ...base, winner: 'bot', loser: P1, reason: 'timeout' })
       assert.match(to.text, /ran out of time. the bot wins/)
       assert.deepEqual(to.mentions, [P1])
-      assert.match(render({ type: 'ttt_over', ...base, winner: null, reason: 'cap' }).text, /Draw/)
-      const tcap = render({ type: 'ttt_over', ...base, winner: null, reason: 'cap', tournament: true })
-      assert.match(tcap.text, /No line in 7 moves/)
-      assert.doesNotMatch(tcap.text, /Draw/)
       assert.match(render({ type: 'ttt_terminated', reason: 'no_opponent' }).text, /not enough players/)
       assert.match(render({ type: 'ttt_terminated', reason: 'ended' }).text, /stopped/)
     },
   },
   {
-    name: 'ttt tournament render: registration, joined, full, bracket with byes, match start, replay, coin flip, advance, champion',
+    name: 'ttt sudden death render: draw announcement with question and options, then each outcome',
+    fn: () => {
+      const cells = ['x', 'o', 'x', 'x', 'o', 'o', 'o', 'x', 'x']
+      const base = { cells, players: { x: P1, o: P2 }, moves: 9 }
+      const sd = render({ type: 'ttt_sudden_death', ...base, seconds: 20, question: 'Capital of France?', options: [{ letter: 'A', text: 'Rome' }, { letter: 'B', text: 'Paris' }, { letter: 'C', text: 'Madrid' }, { letter: 'D', text: 'Berlin' }] })
+      assert.match(sd.text, /It's a draw! Sudden death: first correct answer wins/)
+      assert.match(sd.text, /20s/)
+      assert.match(sd.text, /\*Capital of France\?\*/)
+      assert.match(sd.text, /\*B\)\*  Paris/)
+      assert.match(sd.text, /reply A, B, C or D/i)
+      assert.doesNotMatch(sd.text, /1️⃣|2️⃣/, 'full board has no free cells')
+      assert.deepEqual(sd.mentions, [P1, P2])
+      const ans = { answer: 'Paris', letter: 'B' }
+      const ok = render({ type: 'ttt_over', ...base, winner: P2, loser: P1, reason: 'sudden_correct', ...ans })
+      assert.match(ok.text, /@222222222 got it first and wins!.*B\) Paris/)
+      const bad = render({ type: 'ttt_over', ...base, winner: P2, loser: P1, reason: 'sudden_wrong', ...ans })
+      assert.match(bad.text, /Wrong answer! @111111111 loses, @222222222 wins!/)
+      const coin = render({ type: 'ttt_over', ...base, winner: P1, loser: P2, reason: 'coin_flip', ...ans })
+      assert.match(coin.text, /🪙.*Coin flip: @111111111 wins/)
+      const bot = render({ type: 'ttt_over', ...base, players: { x: P1, o: 'bot' }, winner: 'bot', loser: P1, reason: 'sudden_timeout_bot', ...ans })
+      assert.match(bot.text, /No answer in time. the bot wins/)
+      assert.deepEqual(bot.mentions, [])
+      const botQ = render({ type: 'ttt_sudden_death', ...base, vsBot: true, seconds: 20, question: 'Q?', options: [{ letter: 'A', text: 'x' }] })
+      assert.deepEqual(botQ.mentions, [])
+    },
+  },
+  {
+    name: 'ttt tournament render: registration, joined, full, bracket with byes, match start, advance, champion',
     fn: () => {
       const reg = render({ type: 'ttt_t_registration_open', seconds: 30, deadline: 1 })
       assert.match(reg.text, /\*join\*.*30s/s)
@@ -514,12 +529,10 @@ const tests = [
       assert.match(br.text, /Byes/)
       assert.match(br.text, /in 10s/)
       assert.deepEqual(br.mentions, [P3, P1, P2])
-      const ms = render({ type: 'ttt_t_match_start', p1: P1, p2: P2, round: 1, totalRounds: 2, first: P2, replay: false })
+      const ms = render({ type: 'ttt_t_match_start', p1: P1, p2: P2, round: 1, totalRounds: 2, first: P2 })
       assert.match(ms.text, /ROUND 1\/2/)
       assert.match(ms.text, /@222222222 moves first/)
-      assert.match(render({ type: 'ttt_t_match_start', p1: P1, p2: P2, round: 1, totalRounds: 2, first: P1, replay: true }).text, /REPLAY/)
-      assert.match(render({ type: 'ttt_t_replay', first: P1, delaySeconds: 10 }).text, /Replaying.*@111111111 moving first/)
-      assert.match(render({ type: 'ttt_t_coinflip', winner: P2 }).text, /Coin flip: @222222222 advances/)
+      assert.doesNotMatch(ms.text, /REPLAY|3 marks/)
       assert.match(render({ type: 'ttt_t_advance', winner: P1, round: 1, final: false }).text, /@111111111 advances/)
       assert.equal(render({ type: 'ttt_t_advance', winner: P1, round: 2, final: true }), null)
       const ch = render({ type: 'ttt_t_champion', player: P1, rounds: 2 })

@@ -74,7 +74,7 @@ Environment variables (defined in `.env` and read from `config.js`):
 |------|--------------|---------|
 | **Word Chain** | Players take turns submitting words starting with the previous word's last letter; required length rises and the clock shrinks as the game goes on. Last player standing wins. `/wrg` is the random-letter variant. | Elimination |
 | **Trivia** | Multiple-choice questions drawn from `data/trivia.json`, mixed or single-category, no lobby (answering is joining). | Points per correct answer, weekly and all-time leaderboards |
-| **TicTacToe** | Rolling marks: each player holds 3 marks, a 4th removes their oldest (shown faded, with a "Fading next" line). Admin-run tournament: `/ttt` opens a 30s registration window (players type `join`, max 16), then a single-elimination bracket with random pairings and byes, one match at a time with a 10s pause between matches. 45s per move (a missed move forfeits); a 30-move cap replays the match once with the first move swapped, then a coin flip. `/ttt bot` plays a single easy-bot game. | **Titles recorded, not points** (separate `tournament_wins` count, type `ttt`); bot games are not recorded |
+| **TicTacToe** | Classic 3x3 rules: three in a row wins, marks stay put. A drawn board goes to a trivia sudden death: one mixed-bank question, only the two players can answer, the first correct answer wins, a wrong answer loses on the spot, and 20s of silence is a coin flip. Admin-run tournament: `/ttt` opens a 30s registration window (players type `join`, max 16), then a single-elimination bracket with random pairings and byes, one match at a time with a 10s pause between matches. 45s per move (a missed move forfeits); every match, including a drawn one, ends with a winner. `/ttt bot` plays a single easy-bot game (a draw is decided by the human alone: correct answer wins, wrong or no answer loses). | **Titles recorded, not points** (separate `tournament_wins` count, type `ttt`); bot games are not recorded |
 | **Scramble** | 10 rounds, 15s clock per word, 10s gap between rounds. The bot scrambles a dictionary word (4–7 letters); players race to unscramble it. | Race — first correct answer per round wins the point |
 | **Logo Quiz** | 10 rounds, 20s clock, 10s gap. The bot posts a brand-logo image from `data/logos/`; players race to name the brand. Answer matching strips spaces/punctuation to be forgiving. | Race — first correct answer per round wins the point |
 | **Riddle Quest** | 5 riddles per game, 20s clock per riddle, 10s gap between riddles. Drawn from `data/riddles.json`; answers match against a curated alias list, not just the literal answer string. | 1 point per solve, weekly and all-time leaderboards |
@@ -118,7 +118,7 @@ Prefix all commands with `/` (or your custom `PREFIX`):
 
 | Command | Does |
 |---------|------|
-| `/ttt` | open registration (30s); players type `join`, then send `1`-`9` on their turn |
+| `/ttt` | open registration (30s); players type `join`, then send `1`-`9` on their turn; on a draw the two players answer a trivia question (`A`-`D`) |
 | `/ttt bot` | single game against the easy bot (not recorded) |
 | `/ttt end` | stop the registration, bracket or bot game |
 | `/ttt stats [all]` | TicTacToe titles board, weekly (or all-time) |

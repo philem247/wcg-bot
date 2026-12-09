@@ -39,21 +39,16 @@ const MEDALS = ['🥇', '🥈', '🥉']
 
 const TTT_FREE = ['1️⃣', '2️⃣', '3️⃣', '4️⃣', '5️⃣', '6️⃣', '7️⃣', '8️⃣', '9️⃣']
 const TTT_MARK = { x: '❌', o: '⭕' }
-const TTT_FADED = { x: '✖️', o: '🔘' }
 
-// Board + fading line shared by every ttt event. 'bot' is never a real jid, so
-// it is named, not mentioned.
+// Plain board shared by every ttt event. 'bot' is never a real jid, so it is
+// named, not mentioned.
 function tttBoard(event) {
-  const fadedCells = new Map(event.fading.map((f) => [f.cell, f.mark]))
   const rows = [0, 1, 2].map((r) => [0, 1, 2].map((c) => {
     const i = r * 3 + c
     const m = event.cells[i]
-    if (!m) return TTT_FREE[i]
-    return fadedCells.get(i + 1) === m ? TTT_FADED[m] : TTT_MARK[m]
+    return m ? TTT_MARK[m] : TTT_FREE[i]
   }).join(' '))
-  const lines = ['*TicTacToe*', ...rows]
-  if (event.fading.length) lines.push(`Fading next: ${event.fading.map((f) => `${TTT_FADED[f.mark]} at ${f.cell}`).join(', ')}`)
-  return lines
+  return ['*TicTacToe*', ...rows]
 }
 const tttWho = (p, mentions) => {
   if (p === 'bot') return 'the bot'
@@ -271,17 +266,11 @@ On your turn, send 1-9.`,
 
     case 'ttt_t_match_start':
       return {
-        text: `❌⭕ *ROUND ${event.round}/${event.totalRounds}*${event.replay ? ' — REPLAY' : ''}
+        text: `❌⭕ *ROUND ${event.round}/${event.totalRounds}*
 ${mention(event.p1)} 🆚 ${mention(event.p2)}
-${mention(event.first)} moves first (❌). 3 marks each, 45s per move.`,
+${mention(event.first)} moves first (❌). 45s per move.`,
         mentions: [event.p1, event.p2],
       }
-
-    case 'ttt_t_replay':
-      return { text: `Move cap hit with no line. Replaying with ${mention(event.first)} moving first in ${event.delaySeconds}s.`, mentions: [event.first] }
-
-    case 'ttt_t_coinflip':
-      return { text: `🪙 Still no line after the replay. Coin flip: ${mention(event.winner)} advances.`, mentions: [event.winner] }
 
     case 'ttt_t_advance':
       return event.final ? null : { text: `${mention(event.winner)} advances ✅`, mentions: [event.winner] }
@@ -307,16 +296,25 @@ ${mention(event.player)} takes it all after ${event.rounds} round${event.rounds 
       return { text: lines.join('\n'), mentions }
     }
 
+    case 'ttt_sudden_death': {
+      const lines = [...tttBoard(event), '', `🤝 It's a draw! Sudden death: first correct answer wins (a wrong answer loses) - ⏱ *${event.seconds}s*`, '']
+      lines.push(`*${event.question}*`, '')
+      for (const o of event.options) lines.push(`*${o.letter})*  ${o.text}`)
+      lines.push('', event.vsBot ? '_Reply A, B, C or D_' : '_Players only: reply A, B, C or D_')
+      return { text: lines.join('\n'), mentions: event.vsBot ? [] : [event.players.x, event.players.o] }
+    }
+
     case 'ttt_over': {
       const mentions = []
       const lines = tttBoard(event)
-      if (event.reason === 'cap') {
-        lines.push(event.tournament ? `No line in ${event.moves} moves.` : `Draw - ${event.moves} moves and no line. No points.`)
-      } else if (event.reason === 'timeout') {
-        lines.push(`${tttWho(event.loser, mentions)} ran out of time. ${tttWho(event.winner, mentions)} wins!`)
-      } else {
-        lines.push(`${tttWho(event.winner, mentions)} wins with three in a row!`)
-      }
+      const w = tttWho(event.winner, mentions)
+      const reveal = event.answer ? ` The answer: *${event.letter}) ${event.answer}*.` : ''
+      if (event.reason === 'timeout') lines.push(`${tttWho(event.loser, mentions)} ran out of time. ${w} wins!`)
+      else if (event.reason === 'sudden_correct') lines.push(`✅ ${w} got it first and wins!${reveal}`)
+      else if (event.reason === 'sudden_wrong') lines.push(`❌ Wrong answer! ${tttWho(event.loser, mentions)} loses, ${w} wins!${reveal}`)
+      else if (event.reason === 'sudden_timeout_bot') lines.push(`⏱ No answer in time. ${w} wins!${reveal}`)
+      else if (event.reason === 'coin_flip') lines.push(`🪙 Nobody answered in time. Coin flip: ${w} wins!${reveal}`)
+      else lines.push(`${w} wins with three in a row!`)
       return { text: lines.join('\n'), mentions }
     }
 

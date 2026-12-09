@@ -107,6 +107,31 @@ duplicated a third time (`engine/tictactoeTournament.js`).
   pairing. That duplicates the bracket code a third time; extracting a shared
   helper is a later cleanup, not part of this change.
 
+### Revision 2: drop rolling marks, trivia decides draws (decided 2026-12-09)
+
+Replaces rolling marks, faded marks, the "Fading next" line and the 30-move
+cap. Reason: after live play the faded marks were hard to read (they looked like
+different pieces, both players' marks faded at once, the rule was implicit), and
+the final board wrongly showed the winner's oldest mark faded. Status: built
+2026-12-09, uncommitted until the owner commits; tests pass, not yet tried on the
+live bot. The tiebreak question comes from the mixed bank and is marked asked for
+the group; if the whole mixed pool were ever exhausted it recycles the group's
+history like `/trivia` does.
+
+- **Classic rules.** 3x3, three in a row wins, a mark stays once placed. Random
+  first mover (cross moves first). 45 s per move, a missed move forfeits. Plain
+  board, no symbols to decode.
+- **A drawn board goes to sudden death:** one multiple-choice trivia question
+  from the mixed bank (respecting the group's asked-question history). Only the
+  two players can answer. First correct answer wins; a wrong answer loses on the
+  spot (no guessing); if nobody answers within 20 s a coin flip decides.
+- **Against the bot:** the human answers alone. Correct wins, wrong or no
+  answer means the bot wins. Bot games stay unrecorded.
+- **Tournament matches** use the same rule. The old "replay with swapped first
+  move, then coin flip" rule is removed.
+- Admin gating, 30 s registration, 2 to 16 entrants, 10 s pause between matches,
+  champion titles and `/ttt stats` are unchanged.
+
 ### Later ideas (not in version one)
 
 - Winner stays on: after a game the bot asks for the next challenger, which

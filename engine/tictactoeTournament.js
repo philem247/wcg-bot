@@ -1,6 +1,6 @@
 // TicTacToe tournament: admin opens registration, players type `join`, then a
 // single-elimination bracket (random pairings, byes) runs ONE match at a time,
-// each a rolling-marks game from engine/tictactoe.js. Advancing is automatic
+// each a classic game (trivia sudden death on a draw) from engine/tictactoe.js. Advancing is automatic
 // with a pause between matches. Pairing code is a third near-duplicate of
 // engine/wordleTournament.js / tournament.js (extract a helper later).
 // Not persisted: a restart drops a running tournament.
@@ -14,7 +14,7 @@ export const MAX_ENTRANTS = 16
 
 const nextPow2 = (n) => { let p = 1; while (p < n) p *= 2; return p }
 
-export function createTicTacToeTournament({ now = 0, random = Math.random, registrationMs = REGISTRATION_MS }) {
+export function createTicTacToeTournament({ now = 0, random = Math.random, registrationMs = REGISTRATION_MS, pickQuestion = null }) {
   let state = 'registering'   // registering | awaiting (pause) | playing | over
   const players = []
   const registrationDeadline = now + registrationMs
@@ -25,8 +25,7 @@ export function createTicTacToeTournament({ now = 0, random = Math.random, regis
   let champion = null
   let inner = null
   let nextAt = 0
-  let pending = null          // { fixture, first, replay } for the match starting at nextAt
-  let replayed = false        // current fixture already used its one replay
+  let pending = null          // fixture for the match starting at nextAt
 
   let current = null          // fixture being played
 
@@ -53,23 +52,21 @@ export function createTicTacToeTournament({ now = 0, random = Math.random, regis
   }
 
   // Queue the first unresolved fixture of the current round after the pause.
-  function schedule(at, replayFirst = null) {
-    const fixture = rounds[roundIndex].fixtures.find((f) => f.type === 'match' && f.winner === null)
-    pending = { fixture, first: replayFirst, replay: replayFirst !== null }
+  function schedule(at) {
+    pending = rounds[roundIndex].fixtures.find((f) => f.type === 'match' && f.winner === null)
     state = 'awaiting'
     nextAt = at + MATCH_START_DELAY_MS
   }
 
   function startMatch(at) {
-    const { fixture, first, replay } = pending
+    const fixture = pending
     pending = null
     current = fixture
-    if (!replay) replayed = false
-    const f = first ?? (random() < 0.5 ? fixture.p1 : fixture.p2)
-    inner = createTicTacToeGame({ players: [fixture.p1, fixture.p2], first: f, now: at, random })
+    const f = random() < 0.5 ? fixture.p1 : fixture.p2
+    inner = createTicTacToeGame({ players: [fixture.p1, fixture.p2], first: f, now: at, random, pickQuestion })
     state = 'playing'
     return [
-      { type: 'ttt_t_match_start', p1: fixture.p1, p2: fixture.p2, round: roundIndex + 1, totalRounds, first: f, replay },
+      { type: 'ttt_t_match_start', p1: fixture.p1, p2: fixture.p2, round: roundIndex + 1, totalRounds, first: f },
       ...inner.start(at),
     ]
   }
@@ -102,19 +99,8 @@ export function createTicTacToeTournament({ now = 0, random = Math.random, regis
     const out = []
     for (const ev of events) {
       if (ev.type !== 'ttt_over') { out.push(ev); continue }
-      const over = { ...ev, tournament: true }
-      if (ev.winner) { out.push(...finish(current, ev.winner, at, [over])); continue }
-      // Move cap: replay once with the first move swapped, then a coin flip.
-      if (!replayed) {
-        replayed = true
-        const swappedFirst = ev.players.x === current.p1 ? current.p2 : current.p1
-        schedule(at, swappedFirst)
-        inner = null
-        out.push(over, { type: 'ttt_t_replay', first: swappedFirst, delaySeconds: MATCH_START_DELAY_MS / 1000 })
-        continue
-      }
-      const winner = random() < 0.5 ? current.p1 : current.p2
-      out.push(...finish(current, winner, at, [over, { type: 'ttt_t_coinflip', winner }]))
+      // Every match has a winner: a draw is settled by sudden death inside the game.
+      out.push(...finish(current, ev.winner, at, [{ ...ev, tournament: true }]))
     }
     return out
   }

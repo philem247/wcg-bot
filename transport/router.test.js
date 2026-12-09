@@ -62,14 +62,14 @@ const TJ = 'g-ttt@g.us'
 const A = 'a@s.whatsapp.net'
 const B = 'b@s.whatsapp.net'
 const ADM = `${OWNER_NUMBER}@s.whatsapp.net`
-function tttRig() {
+function tttRig(bank = null) {
   const sent = []
   const games = new Map()
   const db = openDb(':memory:')
   const router = createRouter({
     dict: { has: () => true, randomLetter: () => 'a' }, games, enqueue: (j, m) => sent.push(m),
     logger: { info() {}, error() {}, debug() {} },
-    getGroupAdmins: async () => [], db, resolvePn: () => undefined,
+    getGroupAdmins: async () => [], db, bank, resolvePn: () => undefined,
   })
   const say = (who, text, t) => router.handleMessage({ jid: TJ, sender: who, senderPn: who, text, isGroup: true }, t)
   return { router, games, sent, db, say }
@@ -1939,6 +1939,58 @@ const tests = [
       await say(ADM, '/ttt', 0)
       assert.equal(games.has(TJ), false)
       assert.match(sent[0].text, /banned/i)
+      db.close()
+    },
+  },
+  {
+    name: 'ttt: drawn tournament match posts a trivia question (kind turn, recorded as asked); plain A-D from the players decides it, spectators ignored',
+    fn: async () => {
+      const Q = { id: 'ttt-q1', q: 'Capital of France?', correct: 'Paris', wrong: ['Rome', 'Madrid', 'Berlin'] }
+      const bank = { categories: () => ['general'], categoryOf: () => 'general', pick: ({ exclude }) => [Q].filter((q) => !exclude.has(q.id)) }
+      const { games, sent, db, say } = tttRig(bank)
+      const pump = (t) => { const g = games.get(TJ); if (g) sendEvents((j, m) => sent.push(m), TJ, g.tick(t), undefined, t, db) }
+      await say(ADM, '/ttt', 0)
+      await say(A, 'join', 1000)
+      await say(B, 'join', 2000)
+      pump(30_000)
+      pump(40_000)
+      const first = sent.at(-1).mentions[0]
+      const second = first === A ? B : A
+      const seq = [[first, 1], [second, 2], [first, 3], [second, 5], [first, 4], [second, 6], [first, 8], [second, 7], [first, 9]]
+      for (const [who, c] of seq) await say(who, String(c), 42_000)
+      const q = sent.at(-1)
+      assert.equal(q.kind, 'turn')
+      assert.match(q.text, /It's a draw! Sudden death/)
+      assert.match(q.text, /\*Capital of France\?\*/)
+      assert.ok(db.askedIds(TJ).has('ttt-q1'), 'question marked asked for the group')
+      const n = sent.length
+      await say('spectator@s.whatsapp.net', 'A', 43_000)
+      assert.equal(sent.length, n, 'spectator answer ignored')
+      assert.equal(games.has(TJ), true)
+      const wrong = ["A", "B", "C", "D"].find((L) => !q.text.includes(`*${L})*  Paris`))
+      await say(second, wrong, 43_000) // wrong answer loses on the spot
+      assert.equal(games.has(TJ), false)
+      assert.match(sent.at(-1).text, /CHAMPION/)
+      assert.deepEqual(db.tournamentStats(TJ, -1, 'ttt').map((r) => [r.player, r.wins]), [[first, 1]])
+      db.close()
+    },
+  },
+  {
+    name: 'ttt: draw with no question bank falls back to a coin flip (the match still produces a champion)',
+    fn: async () => {
+      const { games, sent, db, say } = tttRig()
+      const pump = (t) => { const g = games.get(TJ); if (g) sendEvents((j, m) => sent.push(m), TJ, g.tick(t), undefined, t, db) }
+      await say(ADM, '/ttt', 0)
+      await say(A, 'join', 1000)
+      await say(B, 'join', 2000)
+      pump(30_000)
+      pump(40_000)
+      const first = sent.at(-1).mentions[0]
+      const second = first === A ? B : A
+      for (const [who, c] of [[first, 1], [second, 2], [first, 3], [second, 5], [first, 4], [second, 6], [first, 8], [second, 7], [first, 9]]) await say(who, String(c), 42_000)
+      assert.equal(games.has(TJ), false)
+      assert.match(sent.at(-1).text, /CHAMPION/)
+      assert.ok(sent.some((m) => /Coin flip/.test(m.text)))
       db.close()
     },
   },

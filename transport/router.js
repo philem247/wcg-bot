@@ -142,12 +142,11 @@ const KIND_BY_EVENT = {
   ttt_t_full: 'misc',
   ttt_t_bracket: 'lobby',
   ttt_t_match_start: 'result',
-  ttt_t_replay: 'result',
-  ttt_t_coinflip: 'result',
   ttt_t_advance: 'result',
   ttt_t_champion: 'result',
   ttt_start: 'turn',
   ttt_move: 'turn',
+  ttt_sudden_death: 'turn',
   ttt_over: 'result',
   ttt_terminated: 'result',
   logo_word: 'turn',
@@ -734,15 +733,41 @@ export function createRouter({ dict, games, enqueue, logger, getGroupAdmins, db,
     }
   }
 
+  // One mixed bank question for a TicTacToe sudden death, recorded in the
+  // group's asked history so it does not repeat. Nothing available -> null
+  // (the game then settles the draw by coin flip).
+  function tttPickQuestion(jid) {
+    if (!bank) return null
+    const draw = () => {
+      let exclude
+      try { exclude = db?.askedIds(jid) ?? new Set() } catch (e) { exclude = new Set() }
+      return bank.pick({ category: 'mixed', count: 1, exclude, random: Math.random })[0]
+    }
+    let q = draw()
+    if (!q) {
+      // Pool exhausted for this group: recycle, same as /trivia does.
+      try { for (const c of bank.categories()) db?.clearAsked(jid, c) } catch (e) { logger?.error({ err: e }, 'Failed clearing asked questions') }
+      q = draw()
+    }
+    if (!q) return null
+    try {
+      db?.markAsked(jid, [{ id: q.id, category: bank.categoryOf?.(q.id) ?? 'mixed' }], Date.now())
+    } catch (e) {
+      logger?.error({ err: e }, 'Failed recording asked question')
+    }
+    return q
+  }
+
   // Admin-gated by the global gate in handleMessage. sub: '' (tournament) | 'bot'.
   async function startTtt(jid, sender, senderPn, sub, now) {
     if (games.has(jid)) {
       enqueue(jid, { text: `A game is already running here. Use ${PREFIX}ttt end to stop it first.`, mentions: [], kind: 'misc' })
       return
     }
+    const pickQuestion = () => tttPickQuestion(jid)
     games.set(jid, sub === 'bot'
-      ? createTicTacToeGame({ players: [sender, TTT_BOT], now, random: Math.random })
-      : createTicTacToeTournament({ now, random: Math.random }))
+      ? createTicTacToeGame({ players: [sender, TTT_BOT], now, random: Math.random, pickQuestion })
+      : createTicTacToeTournament({ now, random: Math.random, pickQuestion }))
     const game = games.get(jid)
     starters.set(jid, sender)
     gameTypes.set(jid, 'ttt')
@@ -1355,7 +1380,7 @@ export function createRouter({ dict, games, enqueue, logger, getGroupAdmins, db,
         `▸ ${PREFIX}scramble start`,
         `▸ ${PREFIX}scramble end`,
         ``,
-        `*❌ TICTACTOE* _(start: admins only; players type join, then 1-9 to move)_`,
+        `*❌ TICTACTOE* _(start: admins only; players type join, then 1-9 to move; a draw goes to a trivia sudden death)_`,
         `▸ ${PREFIX}ttt`,
         `▸ ${PREFIX}ttt bot`,
         `▸ ${PREFIX}ttt end`,

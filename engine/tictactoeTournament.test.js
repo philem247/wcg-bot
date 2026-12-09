@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createTicTacToeTournament, REGISTRATION_MS, MATCH_START_DELAY_MS, MAX_ENTRANTS } from './tictactoeTournament.js'
-import { applyMove, hasLine, MOVE_SECONDS, MOVE_CAP } from './tictactoe.js'
+import { MOVE_SECONDS, SUDDEN_DEATH_SECONDS } from './tictactoe.js'
 
 const types = (evs) => evs.map((e) => e.type)
 const find = (evs, type) => evs.find((e) => e.type === type)
@@ -31,19 +31,15 @@ function winWith(t, startEvs, winner) {
   for (const [p, c] of seq) out = t.submit(p, String(c), clock + 1)
   return out
 }
-// Fill a match to the move cap with no line.
-function capOut(t, startEvs) {
-  let ev = find(startEvs, 'ttt_start')
-  const marks = { x: [], o: [] }
+const Q = { id: 'q1', q: 'Capital of France?', correct: 'Paris', wrong: ['Rome', 'Madrid', 'Berlin'] }
+// Play a full-board draw (no line) for the current match; returns the last events (sudden death or coin flip).
+function drawOut(t, startEvs) {
+  const ms = find(startEvs, 'ttt_t_match_start')
+  const first = ms.first
+  const second = first === ms.p1 ? ms.p2 : ms.p1
+  const seq = [[first, 1], [second, 2], [first, 3], [second, 5], [first, 4], [second, 6], [first, 8], [second, 7], [first, 9]]
   let out = []
-  for (let i = 0; i < MOVE_CAP; i++) {
-    const free = [1, 2, 3, 4, 5, 6, 7, 8, 9].filter((c) => !marks.x.includes(c) && !marks.o.includes(c))
-    const mk = ev.mark
-    const c = free.find((c) => !hasLine(applyMove(marks, mk, c)[mk]))
-    marks[mk] = applyMove(marks, mk, c)[mk]
-    out = t.submit(ev.mover, String(c), clock + 1)
-    ev = find(out, 'ttt_move')
-  }
+  for (const [p, c] of seq) out = t.submit(p, String(c), clock + 1)
   return out
 }
 
@@ -186,40 +182,74 @@ const tests = [
     },
   },
   {
-    name: 'ttt tournament: move cap replays once with first mover swapped, then coin flip',
+    name: 'ttt tournament: a drawn match is settled by sudden death; the correct answerer advances (no replay)',
     fn: () => {
       clock = REGISTRATION_MS
-      // random() = 0.9 -> p2 moves first in match 1; coin flip with 0.9 -> p2 wins.
-      const t = open(2, () => 0.9)
-      close(t)
+      const t = createTicTacToeTournament({ now: 0, random: () => 0.5, pickQuestion: () => Q })
+      t.tick(0); t.join('p0', 1); t.join('p1', 1)
+      t.tick(REGISTRATION_MS)
       const start = startNext(t)
       const ms = find(start, 'ttt_t_match_start')
-      assert.equal(ms.first, ms.p2)
-      const out = capOut(t, start)
-      assert.deepEqual(types(out), ['ttt_over', 'ttt_t_replay'])
-      assert.equal(find(out, 'ttt_t_replay').first, ms.p1, 'first move swapped')
-      assert.equal(t.state, 'awaiting')
-      const rep = startNext(t)
-      const ms2 = find(rep, 'ttt_t_match_start')
-      assert.equal(ms2.replay, true)
-      assert.equal(ms2.first, ms.p1)
-      assert.equal(ms2.round, 1)
-      const out2 = capOut(t, rep)
-      assert.deepEqual(types(out2), ['ttt_over', 'ttt_t_coinflip', 'ttt_t_advance', 'ttt_t_champion'])
-      assert.equal(find(out2, 'ttt_t_coinflip').winner, ms.p2)
+      const out = drawOut(t, start)
+      assert.deepEqual(types(out), ['ttt_sudden_death'])
+      assert.equal(t.state, 'playing')
+      assert.deepEqual(t.submit('spectator', 'A', clock + 2), [], 'spectator ignored')
+      const letter = out[0].options.find((o) => o.text === 'Paris').letter
+      const second = ms.first === ms.p1 ? ms.p2 : ms.p1
+      const res = t.submit(second, letter, clock + 2)
+      assert.deepEqual(types(res), ['ttt_over', 'ttt_t_advance', 'ttt_t_champion'])
+      assert.equal(res[0].reason, 'sudden_correct')
+      assert.equal(res[0].tournament, true)
+      assert.equal(find(res, 'ttt_t_champion').player, second)
       assert.equal(t.state, 'over')
     },
   },
   {
-    name: 'ttt tournament: replay winner by line advances normally',
+    name: 'ttt tournament: wrong sudden-death answer eliminates that player; bigger bracket moves on to the next match',
     fn: () => {
       clock = REGISTRATION_MS
-      const t = open(2)
+      const t = createTicTacToeTournament({ now: 0, random: () => 0.5, pickQuestion: () => Q })
+      t.tick(0); for (const p of ['p0', 'p1', 'p2', 'p3']) t.join(p, 1)
+      t.tick(REGISTRATION_MS)
+      const start = startNext(t)
+      const ms = find(start, 'ttt_t_match_start')
+      const out = drawOut(t, start)
+      const wrong = out[0].options.find((o) => o.text !== 'Paris').letter
+      const res = t.submit(ms.first, wrong, clock + 2)
+      assert.deepEqual(types(res), ['ttt_over', 'ttt_t_advance'])
+      assert.equal(res[0].reason, 'sudden_wrong')
+      assert.equal(res[0].winner, ms.first === ms.p1 ? ms.p2 : ms.p1)
+      assert.equal(t.state, 'awaiting')
+    },
+  },
+  {
+    name: 'ttt tournament: sudden-death silence is a coin flip that still produces a winner',
+    fn: () => {
+      clock = REGISTRATION_MS
+      const t = createTicTacToeTournament({ now: 0, random: () => 0.9, pickQuestion: () => Q })
+      t.tick(0); t.join('p0', 1); t.join('p1', 1)
+      t.tick(REGISTRATION_MS)
+      const start = startNext(t)
+      const ms = find(start, 'ttt_t_match_start')
+      drawOut(t, start)
+      const res = t.tick(clock + 1 + SUDDEN_DEATH_SECONDS * 1000)
+      assert.deepEqual(types(res), ['ttt_over', 'ttt_t_advance', 'ttt_t_champion'])
+      assert.equal(res[0].reason, 'coin_flip')
+      assert.equal(res[0].winner, ms.p2, 'random 0.9 -> second listed')
+    },
+  },
+  {
+    name: 'ttt tournament: without a question source a draw is an immediate coin flip (every match has a winner)',
+    fn: () => {
+      clock = REGISTRATION_MS
+      const t = open(2, () => 0.9)
       close(t)
-      capOut(t, startNext(t))
-      const rep = startNext(t)
-      const out = winWith(t, rep, find(rep, 'ttt_t_match_start').first)
-      assert.ok(find(out, 'ttt_t_champion'))
+      const start = startNext(t)
+      const ms = find(start, 'ttt_t_match_start')
+      const out = drawOut(t, start)
+      assert.deepEqual(types(out), ['ttt_over', 'ttt_t_advance', 'ttt_t_champion'])
+      assert.equal(out[0].reason, 'coin_flip')
+      assert.equal(out[0].winner, ms.p2)
     },
   },
   {
