@@ -57,6 +57,24 @@ function makeBotAdminDb() {
   }
 }
 
+// TicTacToe router rig. ADM is the owner (admin); A/B are plain members.
+const TJ = 'g-ttt@g.us'
+const A = 'a@s.whatsapp.net'
+const B = 'b@s.whatsapp.net'
+const ADM = `${OWNER_NUMBER}@s.whatsapp.net`
+function tttRig() {
+  const sent = []
+  const games = new Map()
+  const db = openDb(':memory:')
+  const router = createRouter({
+    dict: { has: () => true, randomLetter: () => 'a' }, games, enqueue: (j, m) => sent.push(m),
+    logger: { info() {}, error() {}, debug() {} },
+    getGroupAdmins: async () => [], db, resolvePn: () => undefined,
+  })
+  const say = (who, text, t) => router.handleMessage({ jid: TJ, sender: who, senderPn: who, text, isGroup: true }, t)
+  return { router, games, sent, db, say }
+}
+
 const tests = [
   {
     name: 'sendEvents: enqueues in emission order with the right kind per event',
@@ -1784,6 +1802,143 @@ const tests = [
       release()
       await pending
       assert.equal(games.get(jid), replacement)
+      db.close()
+    },
+  },
+  {
+    name: 'ttt: non-admin /ttt (and /ttt bot, end, stats) is denied by the global admin gate',
+    fn: async () => {
+      const { router, games, sent, db } = tttRig()
+      for (const text of ['/ttt', '/ttt bot', '/ttt end', '/ttt stats']) {
+        sent.length = 0
+        await router.handleMessage({ jid: TJ, sender: A, senderPn: A, text, isGroup: true }, 0)
+        assert.equal(games.has(TJ), false)
+        assert.match(sent[0].text, /Only admins and owners/)
+      }
+      db.close()
+    },
+  },
+  {
+    name: 'ttt: admin /ttt opens 30s registration; plain join registers (dupes ignored, admin not auto-joined); closes with <2',
+    fn: async () => {
+      const { router, games, sent, db, say } = tttRig()
+      await say(ADM, '/ttt', 0)
+      const g = games.get(TJ)
+      assert.equal(g.state, 'registering')
+      assert.match(sent.at(-1).text, /\*join\*.*30s/s)
+      assert.equal(sent.at(-1).kind, 'lobby')
+      await say(A, 'join', 1000)
+      await say(A, 'join', 1500)
+      assert.deepEqual(g.players, [A])
+      assert.equal(sent.filter((m) => /is in/.test(m.text)).length, 1, 'one ack per join, dupe silent')
+      await say(ADM, '/ttt', 2000)
+      assert.match(sent.at(-1).text, /already running/)
+      sendEvents((j, m) => sent.push(m), TJ, g.tick(30_000), undefined, 30_000, db)
+      assert.match(sent.at(-1).text, /not enough players/)
+      assert.equal(g.state, 'over')
+      db.close()
+    },
+  },
+  {
+    name: 'ttt: 17th entrant gets a bracket-is-full reply',
+    fn: async () => {
+      const { games, sent, db, say } = tttRig()
+      await say(ADM, '/ttt', 0)
+      for (let i = 0; i < 16; i++) await say(`p${i}@s.whatsapp.net`, 'join', 100 + i)
+      assert.equal(games.get(TJ).players.length, 16)
+      await say('late@s.whatsapp.net', 'join', 500)
+      assert.match(sent.at(-1).text, /full/)
+      assert.equal(games.get(TJ).players.length, 16)
+      db.close()
+    },
+  },
+  {
+    name: 'ttt: 2-player tournament through the router -> champion title recorded as type ttt, no per-game results, boards stay kind turn',
+    fn: async () => {
+      const { games, sent, db, say } = tttRig()
+      const pump = (t) => { const g = games.get(TJ); if (g) sendEvents((j, m) => sent.push(m), TJ, g.tick(t), undefined, t, db) }
+      await say(ADM, '/ttt', 0)
+      await say(A, 'join', 1000)
+      await say(B, 'join', 2000)
+      pump(30_000)
+      assert.match(sent.at(-1).text, /BRACKET SET/)
+      pump(39_999)
+      assert.equal(games.get(TJ).state, 'awaiting', 'honours the 10s pause')
+      pump(40_000)
+      assert.equal(games.get(TJ).state, 'playing')
+      assert.equal(sent.at(-1).kind, 'turn')
+      assert.match(sent.at(-1).text, /Your move, @\S+ \(❌\) - send 1-9/)
+      assert.match(sent.at(-2).text, /ROUND 1\/1/)
+      const first = sent.at(-1).mentions[0]
+      const second = first === A ? B : A
+      await say(second, '5', 41_000) // not their turn: ignored
+      await say('spectator@s.whatsapp.net', '5', 41_000)
+      for (const [who, c] of [[first, '1'], [second, '4'], [first, '2'], [second, '5'], [first, '3']]) await say(who, c, 42_000)
+      assert.equal(games.has(TJ), false, 'cleaned up after champion')
+      assert.match(sent.at(-1).text, /CHAMPION/)
+      assert.deepEqual(db.tournamentStats(TJ, -1, 'ttt').map((r) => [r.player, r.wins]), [[first, 1]])
+      assert.equal(db.tournamentStats(TJ, -1, 'trivia').length, 0)
+      for (const type of ['chain', 'trivia']) assert.equal(db.leaderboard({ jid: TJ, type }).length, 0)
+      db.close()
+    },
+  },
+  {
+    name: 'ttt: /ttt end stops registration with a terminated message',
+    fn: async () => {
+      const { games, sent, db, say } = tttRig()
+      await say(ADM, '/ttt', 0)
+      await say(ADM, '/ttt end', 1000)
+      assert.equal(games.has(TJ), false)
+      assert.match(sent.at(-1).text, /stopped/)
+      db.close()
+    },
+  },
+  {
+    name: 'ttt: /ttt bot by an admin starts immediately and the finished bot game is not recorded',
+    fn: async () => {
+      const { games, sent, db, say } = tttRig()
+      await say(ADM, '/ttt bot', 0)
+      const game = games.get(TJ)
+      assert.equal(game.state, 'playing')
+      assert.ok(game.players.x === 'bot' || game.players.o === 'bot')
+      await say(A, 'join', 10) // join is a no-op during a bot game
+      // Let the human sit out: the bot plays, then the human times out.
+      for (let t = 2000; game.state !== 'over' && t < 200_000; t += 1000) sendEvents((j, m) => sent.push(m), TJ, game.tick(t), undefined, t, db)
+      assert.equal(game.state, 'over')
+      assert.equal(db.tournamentStats(TJ, -1, 'ttt').length, 0)
+      assert.equal(db.leaderboard({ jid: TJ, type: 'chain' }).length, 0)
+      db.close()
+    },
+  },
+  {
+    name: 'ttt: /ttt stats shows the titles board (weekly and all)',
+    fn: async () => {
+      const NOW = 1_700_000_000_000
+      const { sent, db, say } = tttRig()
+      await say(ADM, '/ttt stats', NOW)
+      assert.match(sent.at(-1).text, /No TicTacToe weekly titles won yet/)
+      db.recordTournamentWin(TJ, A, NOW, 'ttt')
+      db.recordTournamentWin(TJ, B, NOW, 'wordle')
+      await say(ADM, '/ttt stats', NOW)
+      assert.match(sent.at(-1).text, /TicTacToe weekly titles\n1\. @\S+ - 1 title/)
+      assert.deepEqual(sent.at(-1).mentions, [A])
+      db.recordTournamentWin(TJ, B, 1, 'ttt') // ancient: all-time only
+      await say(ADM, '/ttt stats all', NOW)
+      assert.match(sent.at(-1).text, /TicTacToe titles/)
+      assert.equal(sent.at(-1).mentions.length, 2)
+      await say(ADM, '/ttt stats', NOW)
+      assert.equal(sent.at(-1).mentions.length, 1)
+      db.close()
+    },
+  },
+  {
+    name: 'ttt: a banned player cannot start TicTacToe',
+    fn: async () => {
+      const { games, sent, db, say } = tttRig()
+      db.addBan(TJ, OWNER_NUMBER)
+      await say(ADM, '/ttt', 0)
+      assert.equal(games.has(TJ), false)
+      assert.match(sent[0].text, /banned/i)
       db.close()
     },
   },

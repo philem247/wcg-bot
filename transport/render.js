@@ -37,6 +37,30 @@ const CATEGORY_LABEL = {
 }
 const MEDALS = ['🥇', '🥈', '🥉']
 
+const TTT_FREE = ['1️⃣', '2️⃣', '3️⃣', '4️⃣', '5️⃣', '6️⃣', '7️⃣', '8️⃣', '9️⃣']
+const TTT_MARK = { x: '❌', o: '⭕' }
+const TTT_FADED = { x: '✖️', o: '🔘' }
+
+// Board + fading line shared by every ttt event. 'bot' is never a real jid, so
+// it is named, not mentioned.
+function tttBoard(event) {
+  const fadedCells = new Map(event.fading.map((f) => [f.cell, f.mark]))
+  const rows = [0, 1, 2].map((r) => [0, 1, 2].map((c) => {
+    const i = r * 3 + c
+    const m = event.cells[i]
+    if (!m) return TTT_FREE[i]
+    return fadedCells.get(i + 1) === m ? TTT_FADED[m] : TTT_MARK[m]
+  }).join(' '))
+  const lines = ['*TicTacToe*', ...rows]
+  if (event.fading.length) lines.push(`Fading next: ${event.fading.map((f) => `${TTT_FADED[f.mark]} at ${f.cell}`).join(', ')}`)
+  return lines
+}
+const tttWho = (p, mentions) => {
+  if (p === 'bot') return 'the bot'
+  mentions.push(p)
+  return mention(p)
+}
+
 export function render(event) {
   switch (event.type) {
     case 'lobby_open': {
@@ -211,6 +235,93 @@ export function render(event) {
       })
       return { text: lines.join('\n'), mentions }
     }
+
+    case 'ttt_t_registration_open':
+      return {
+        text: `❌⭕ *TICTACTOE TOURNAMENT*
+━━━━━━━━━━━━━━━━
+Type *join* to enter (max 16) — registration closes in ${event.seconds}s.
+On your turn, send 1-9.`,
+        mentions: [],
+      }
+
+    case 'ttt_t_joined':
+      return { text: `${mention(event.player)} is in 🙋 (${event.count} joined)`, mentions: [event.player] }
+
+    case 'ttt_t_full':
+      return { text: `The bracket is full (16 players), ${mention(event.player)}.`, mentions: [event.player] }
+
+    case 'ttt_t_bracket': {
+      const lines = [`❌⭕ *BRACKET SET* — ${event.players.length} players, ${event.totalRounds} round${event.totalRounds === 1 ? '' : 's'}`, '']
+      const mentions = []
+      if (event.byes.length > 0) {
+        lines.push('_Byes (advance to round 2):_')
+        for (const p of event.byes) lines.push(`▸ ${mention(p)}`)
+        mentions.push(...event.byes)
+        lines.push('')
+      }
+      lines.push('*Round 1 matches:*')
+      event.matches.forEach((m, i) => {
+        lines.push(`${i + 1}. ${mention(m.p1)}  🆚  ${mention(m.p2)}`)
+        mentions.push(m.p1, m.p2)
+      })
+      lines.push('', `First match starts in ${event.delaySeconds}s.`)
+      return { text: lines.join('\n'), mentions }
+    }
+
+    case 'ttt_t_match_start':
+      return {
+        text: `❌⭕ *ROUND ${event.round}/${event.totalRounds}*${event.replay ? ' — REPLAY' : ''}
+${mention(event.p1)} 🆚 ${mention(event.p2)}
+${mention(event.first)} moves first (❌). 3 marks each, 45s per move.`,
+        mentions: [event.p1, event.p2],
+      }
+
+    case 'ttt_t_replay':
+      return { text: `Move cap hit with no line. Replaying with ${mention(event.first)} moving first in ${event.delaySeconds}s.`, mentions: [event.first] }
+
+    case 'ttt_t_coinflip':
+      return { text: `🪙 Still no line after the replay. Coin flip: ${mention(event.winner)} advances.`, mentions: [event.winner] }
+
+    case 'ttt_t_advance':
+      return event.final ? null : { text: `${mention(event.winner)} advances ✅`, mentions: [event.winner] }
+
+    case 'ttt_t_champion':
+      return {
+        text: `👑 *TICTACTOE CHAMPION*
+━━━━━━━━━━━━━━━━
+${mention(event.player)} takes it all after ${event.rounds} round${event.rounds === 1 ? '' : 's'}! 🏆🎉`,
+        mentions: [event.player],
+      }
+
+    case 'ttt_start':
+    case 'ttt_move': {
+      const mentions = []
+      const lines = tttBoard(event)
+      const sym = TTT_MARK[event.mark]
+      if (event.mover === 'bot') lines.push(`Bot's move (${sym})...`)
+      else {
+        mentions.push(event.mover)
+        lines.push(`Your move, ${mention(event.mover)} (${sym}) - send 1-9`)
+      }
+      return { text: lines.join('\n'), mentions }
+    }
+
+    case 'ttt_over': {
+      const mentions = []
+      const lines = tttBoard(event)
+      if (event.reason === 'cap') {
+        lines.push(event.tournament ? `No line in ${event.moves} moves.` : `Draw - ${event.moves} moves and no line. No points.`)
+      } else if (event.reason === 'timeout') {
+        lines.push(`${tttWho(event.loser, mentions)} ran out of time. ${tttWho(event.winner, mentions)} wins!`)
+      } else {
+        lines.push(`${tttWho(event.winner, mentions)} wins with three in a row!`)
+      }
+      return { text: lines.join('\n'), mentions }
+    }
+
+    case 'ttt_terminated':
+      return { text: event.reason === 'no_opponent' ? `TicTacToe tournament cancelled - not enough players (need at least 2).` : `TicTacToe stopped.`, mentions: [] }
 
     case 'scramble_terminated':
       return { text: `Scramble stopped.`, mentions: [] }

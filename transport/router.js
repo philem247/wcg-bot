@@ -6,6 +6,8 @@ import { createGame } from '../engine/game.js'
 import { createTriviaGame, QUESTION_COUNT, parseAnswer } from '../engine/trivia.js'
 import { createCareerPathGame, ROUND_COUNT as CAREERPATH_ROUND_COUNT } from '../engine/careerpath.js'
 import { createScrambleGame, SCRAMBLE_COUNT } from '../engine/scramble.js'
+import { createTicTacToeGame, BOT as TTT_BOT } from '../engine/tictactoe.js'
+import { createTicTacToeTournament } from '../engine/tictactoeTournament.js'
 import { createLogoGame, LOGO_COUNT } from '../engine/logo.js'
 import { createFlagGame, FLAG_COUNT, CLOCK_SECONDS as FLAG_CLOCK_SECONDS } from '../engine/flag.js'
 import { createRiddleGame, RIDDLE_COUNT } from '../engine/riddle.js'
@@ -58,7 +60,7 @@ const MODE_NAMES = new Set(['easy', 'medium', 'hard'])
 // Commands a banned player cannot use. Keep every playable mode listed here —
 // a mode missing from this set is a mode a banned player can still start.
 const GAME_COMMANDS = new Set([
-  'wcg', 'wrg', 'trivia', 'scramble', 'logo', 'flag', 'riddle', 'tourney', 'wordle', 'concentration', 'careerpath',
+  'wcg', 'wrg', 'trivia', 'scramble', 'logo', 'flag', 'riddle', 'tourney', 'wordle', 'concentration', 'careerpath', 'ttt',
 ])
 
 // Every command handleCommand answers. Anything else is silently ignored
@@ -135,6 +137,19 @@ const KIND_BY_EVENT = {
   scramble_word: 'turn',
   scramble_answer: 'result',
   scramble_over: 'result',
+  ttt_t_registration_open: 'lobby',
+  ttt_t_joined: 'lobby',
+  ttt_t_full: 'misc',
+  ttt_t_bracket: 'lobby',
+  ttt_t_match_start: 'result',
+  ttt_t_replay: 'result',
+  ttt_t_coinflip: 'result',
+  ttt_t_advance: 'result',
+  ttt_t_champion: 'result',
+  ttt_start: 'turn',
+  ttt_move: 'turn',
+  ttt_over: 'result',
+  ttt_terminated: 'result',
   logo_word: 'turn',
   logo_answer: 'result',
   logo_over: 'result',
@@ -282,6 +297,18 @@ export function sendEvents(enqueue, jid, events, quoted, now, db) {
       }
       gameMeta.delete(jid)
     } else if (event.type === 'careerpath_terminated') {
+      gameMeta.delete(jid)
+    } else if (event.type === 'ttt_t_champion') {
+      // Title only (tournament_wins, type 'ttt'); matches never call recordGame.
+      const meta = gameMeta.get(jid)
+      const pn = meta?.pnMap?.get(event.player)
+      try {
+        db?.recordTournamentWin(jid, pn ?? event.player, now, 'ttt')
+      } catch (e) {
+        // store failure must never break gameplay
+      }
+      gameMeta.delete(jid)
+    } else if (event.type === 'ttt_terminated') {
       gameMeta.delete(jid)
     } else if (event.type === 'scramble_word') {
       if (event.index === 1) {
@@ -705,6 +732,28 @@ export function createRouter({ dict, games, enqueue, logger, getGroupAdmins, db,
       const meta = gameMeta.get(jid)
       if (meta?.pnMap) meta.pnMap.set(sender, senderPn)
     }
+  }
+
+  // Admin-gated by the global gate in handleMessage. sub: '' (tournament) | 'bot'.
+  async function startTtt(jid, sender, senderPn, sub, now) {
+    if (games.has(jid)) {
+      enqueue(jid, { text: `A game is already running here. Use ${PREFIX}ttt end to stop it first.`, mentions: [], kind: 'misc' })
+      return
+    }
+    games.set(jid, sub === 'bot'
+      ? createTicTacToeGame({ players: [sender, TTT_BOT], now, random: Math.random })
+      : createTicTacToeTournament({ now, random: Math.random }))
+    const game = games.get(jid)
+    starters.set(jid, sender)
+    gameTypes.set(jid, 'ttt')
+    // Bot games are never recorded, so only the tournament needs a pnMap (for the title).
+    if (sub !== 'bot') {
+      gameMeta.set(jid, { type: 'ttt', startedAt: now, pnMap: new Map() })
+      if (senderPn) gameMeta.get(jid).pnMap.set(sender, senderPn)
+    }
+    try { db?.recordGameActivity?.(jid, now) } catch (e) { /* store failure must never break gameplay */ }
+    // Bot match: start() posts the first board; tournament: tick() opens registration.
+    sendEvents(enqueue, jid, sub === 'bot' ? game.start(now) : game.tick(now), undefined, now, db)
   }
 
   // No lobby: the first question posts immediately and answering is joining.
@@ -1306,6 +1355,11 @@ export function createRouter({ dict, games, enqueue, logger, getGroupAdmins, db,
         `▸ ${PREFIX}scramble start`,
         `▸ ${PREFIX}scramble end`,
         ``,
+        `*❌ TICTACTOE* _(start: admins only; players type join, then 1-9 to move)_`,
+        `▸ ${PREFIX}ttt`,
+        `▸ ${PREFIX}ttt bot`,
+        `▸ ${PREFIX}ttt end`,
+        ``,
         `*🖼️ LOGO QUIZ* _(start: admins only)_`,
         `▸ ${PREFIX}logo start`,
         `▸ ${PREFIX}logo end`,
@@ -1341,6 +1395,7 @@ export function createRouter({ dict, games, enqueue, logger, getGroupAdmins, db,
         `▸ ${PREFIX}stats [all]`,
         `▸ ${PREFIX}trivia stats [all]`,
         `▸ ${PREFIX}scramble stats [all]`,
+        `▸ ${PREFIX}ttt stats [all]`,
         `▸ ${PREFIX}logo stats [all]`,
         `▸ ${PREFIX}flag stats [all]`,
         `▸ ${PREFIX}concentration stats [all]`,
@@ -1640,6 +1695,31 @@ export function createRouter({ dict, games, enqueue, logger, getGroupAdmins, db,
       }
 
       await startScramble(jid, sender, senderPn, args, now, isGroup)
+      return
+    }
+
+    if (cmd === 'ttt') {
+      const sub = (args[0] ?? '').toLowerCase()
+
+      if (sub === 'stats') {
+        const all = args[1] === 'all'
+        const board = db.tournamentStats?.(jid, -1, 'ttt', all ? 0 : startOfWeek(now)) ?? []
+        const { text, mentions } = formatTournamentStats(board, all ? 'TicTacToe' : 'TicTacToe weekly')
+        enqueue(jid, { text, mentions, kind: 'misc' })
+        return
+      }
+
+      if (!isGroup) {
+        enqueue(jid, { text: `Game commands only work inside a group.`, mentions: [], kind: 'misc' })
+        return
+      }
+
+      if (sub === 'end') {
+        await endGame(jid, sender, senderPn, isGroup, now, 'ttt')
+        return
+      }
+
+      await startTtt(jid, sender, senderPn, sub === 'bot' ? 'bot' : '', now)
       return
     }
 

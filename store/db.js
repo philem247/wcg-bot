@@ -161,7 +161,7 @@ export function openDb(path = process.env.DB_PATH ?? 'wcg.db') {
   const stmtSelectResultsChain = db.prepare(`
     SELECT COALESCE(r.player_pn, r.player) AS player, r.placement, r.player_count
     FROM results r JOIN games g ON g.id = r.game_id
-    WHERE r.jid = ? AND r.ended_at >= ? AND g.type NOT IN ('trivia', 'scramble', 'logo', 'riddle', 'flag', 'concentration', 'careerpath')
+    WHERE r.jid = ? AND r.ended_at >= ? AND g.type NOT IN ('trivia', 'scramble', 'logo', 'riddle', 'flag', 'concentration', 'careerpath', 'ttt')
     ORDER BY player
   `)
   const stmtSelectResultsScramble = db.prepare(`
@@ -274,7 +274,7 @@ export function openDb(path = process.env.DB_PATH ?? 'wcg.db') {
   )
   const stmtSelectTournamentWins = db.prepare(`
     SELECT player, COUNT(*) as wins FROM tournament_wins
-    WHERE jid = ? AND type = ? GROUP BY player ORDER BY wins DESC, player ASC LIMIT ?
+    WHERE jid = ? AND type = ? AND won_at >= ? GROUP BY player ORDER BY wins DESC, player ASC LIMIT ?
   `)
   const stmtSaveTournament = db.prepare(
     'INSERT INTO tournaments (jid, data, updated_at) VALUES (?, ?, ?) ON CONFLICT(jid) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at'
@@ -526,8 +526,8 @@ export function openDb(path = process.env.DB_PATH ?? 'wcg.db') {
     // Titles are rare events (not a recurring weekly board like the other
     // leaderboards), so unlike leaderboard() this shows every title holder
     // by default (limit -1 = unlimited in SQLite), not just a top 10.
-    tournamentStats(jid, limit = -1, type = 'trivia') {
-      return stmtSelectTournamentWins.all(jid, type, limit)
+    tournamentStats(jid, limit = -1, type = 'trivia', since = 0) {
+      return stmtSelectTournamentWins.all(jid, type, since, limit)
     },
 
     // Single-row-per-group JSON blob: the whole bracket (entrants, rounds,

@@ -779,6 +779,21 @@ const tests = [
       db.close()
     },
   },
+  {
+    name: 'tournamentStats: ttt titles are a separate count, filterable by since',
+    fn: () => {
+      const db = openDb(':memory:')
+      db.recordTournamentWin('j', 'a', 1000, 'ttt')
+      db.recordTournamentWin('j', 'a', 5000, 'ttt')
+      db.recordTournamentWin('j', 'b', 5000, 'ttt')
+      db.recordTournamentWin('j', 'c', 5000, 'wordle')
+      assert.deepEqual(db.tournamentStats('j', -1, 'ttt').map((r) => [r.player, r.wins]), [['a', 2], ['b', 1]])
+      assert.deepEqual(db.tournamentStats('j', -1, 'ttt', 2000).map((r) => [r.player, r.wins]), [['a', 1], ['b', 1]])
+      assert.deepEqual(db.tournamentStats('j', -1, 'wordle').map((r) => r.player), ['c'])
+      assert.deepEqual(db.tournamentStats('j').length, 0, 'trivia default unaffected')
+      db.close()
+    },
+  },
 ]
 
 let passed = 0

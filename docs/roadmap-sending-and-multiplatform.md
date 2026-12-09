@@ -14,6 +14,10 @@ numbers are deliberately **out of scope for now**.
 
 ## Order
 
+**Priority change 2026-12-09:** build TicTacToe (item 0) first. Everything
+below it is paused until it ships.
+
+0. TicTacToe with rolling marks (item 0)
 1. Slower, more human sending (item 1)
 2. Adapter split in the router (item 2, stage A)
 3. Telegram adapter (stage B)
@@ -22,6 +26,93 @@ numbers are deliberately **out of scope for now**.
 6. Slack only if someone asks (stage D)
 
 Commit each step on its own, tests passing.
+
+---
+
+## 0. TicTacToe (rolling marks)
+
+**Status:** built 2026-12-09 in two steps. The first version (any member opens a
+1v1 lobby) was replaced the same day by the admin-gated tournament format in the
+"Revision" section below, which is what is in the code now. A winning move on
+move 30 counts as a win, not a draw, and illegal or occupied-cell moves are
+ignored silently.
+
+### Why it is built this way
+
+Classic TicTacToe mostly ends in draws, and a perfect bot can never lose. So
+the game uses **rolling marks**: each player may have only **3 marks** on the
+board. Placing a 4th removes that player's oldest mark, and the board shows
+which mark will vanish next. The board keeps changing until someone lines up
+three, so draws basically cannot happen. A **30-move cap** ends any stalled
+game; the cap result is a draw with no leaderboard points.
+
+### Structure (same pattern as Scramble)
+
+- `engine/tictactoe.js`: pure logic, no clock or randomness of its own (time
+  via `now`, randomness via `random`). Exposes `state`, `join(player, at)`,
+  `submit(player, text, at)`, `tick(at)`, `end(at)`. Emits events such as
+  `ttt_lobby`, `ttt_start`, `ttt_move`, `ttt_over`, `ttt_terminated`.
+- `transport/router.js`: `/ttt` command (start, join, bot, end, stats), added
+  to `KNOWN_COMMANDS`, the help text and the leaderboard hook, wired like
+  Scramble. One game per chat, as for every other game.
+- `transport/render.js`: events to text. Board is a 3x3 emoji grid (1-9 for
+  free cells, X and O for marks, a distinct look for the mark about to vanish).
+  Board events use kind `turn` so stale boards coalesce in the outbox.
+- README command table, tests for the engine, router wiring and the bot.
+
+### Rules decided
+
+- **Anyone can start** a game. It expires after **60 s** with no opponent.
+- Commands: `/ttt` opens a lobby, `/ttt join` joins it, `/ttt bot` plays the
+  bot, `/ttt end` (the starter or an admin), `/ttt stats`.
+- Moves are the digits 1-9, only heard while a game is running and only from
+  the player whose turn it is. A player cannot play themselves.
+- **45 s per move**; a missed move forfeits.
+- **Easy bot opponent in version one**: wins if it can, blocks if it must,
+  otherwise plays randomly, so it can be beaten.
+- Result recorded like other games: winner 1st, loser 2nd.
+- **Vanishing marks are shown two ways:** each player's oldest mark is drawn
+  faded (X becomes the thin cross, O becomes the round button), and a line
+  under the board names them, for example "Fading next: (thin X) at 1,
+  (round button) at 2". Both players' oldest marks are shown, since each
+  vanishes on its owner's next move.
+
+### Revision: admin-gated tournament format (decided 2026-12-09)
+
+Replaces the "anyone can start" and `/ttt join` lobby rules above. Status:
+built 2026-12-09, uncommitted until the owner commits. Tests pass, not yet
+tried on the live bot. The tournament is not persisted, so a bot restart drops
+a running one. There is no `/ttt status`. Pairing and bye code is now
+duplicated a third time (`engine/tictactoeTournament.js`).
+
+- **Every command is admin-gated**, as everywhere in this bot (the global
+  "only admins can use bot commands" gate blocks all `/commands` for other
+  members). The `/ttt` exemption from that gate is **removed**, so `/ttt`,
+  `/ttt bot`, `/ttt end` and `/ttt stats` all need a group admin, owner or
+  global admin. Players only type plain `join` and the digits 1-9.
+- **Registration.** `/ttt` opens a **30 s** window; players type `join` (plain
+  text, no prefix). The admin does not have to play.
+- **2 to 16 entrants** play a single-elimination bracket with random pairings
+  and byes; with exactly 2 it is a one-match bracket. Fewer than 2 closes the
+  registration. Cap 16 entrants.
+- `/ttt stats [all]` now shows the champion titles board, like `/tourney stats`.
+- **Matches** are the rolling-marks game, one at a time. If a match hits the
+  30-move cap it is replayed once with the first move swapped, then a coin flip.
+- **Advancing is automatic**, with a **10 s pause** between matches so players
+  can read who plays next.
+- **Result:** the champion gets a title recorded in `tournament_wins` with type
+  `ttt` (titles, not leaderboard points). Single games vs the bot stay
+  unrecorded.
+- **Build note:** follow `engine/wordleTournament.js` for registration, byes and
+  pairing. That duplicates the bracket code a third time; extracting a shared
+  helper is a later cleanup, not part of this change.
+
+### Later ideas (not in version one)
+
+- Winner stays on: after a game the bot asks for the next challenger, which
+  makes it a group game.
+- Connect Four, reusing most of this structure.
+- TicTacToe matches inside the tournament bracket.
 
 ---
 
@@ -116,10 +207,27 @@ seconds and can starve other chats. The fix has three parts:
 
 **Status:** not started, low priority. Only if someone asks.
 
-### Open decisions
+### Decisions (2026-12-08)
 
-- One process running all platforms, or one process per platform?
-- Leaderboards separate per platform, or shared?
+- **One process** runs all platforms. Each platform gets its **own send pacing**
+  (the 2 msg/s cap is WhatsApp-only; Telegram and Discord allow far more). Keep
+  the design splittable into separate processes later.
+- **Leaderboards separate per platform.** No cross-platform account linking.
+- **Hosting model: the owner hosts one bot for everyone** (one Telegram bot, one
+  Discord bot that communities invite). Upgrade the server as communities join.
+  Customer self-hosting stays possible, since the code works either way.
+- **Build order:** WhatsApp (unchanged), then Telegram, then Discord. Slack only
+  if someone asks. WhatsApp keeps working exactly as today throughout.
+- **Check memory before adding Discord**, and raise RAM when needed.
+
+### Current server (bot-hosting.net panel)
+
+512 MB RAM, 25% CPU (a quarter of one core), 2 GB storage. RAM and CPU can be
+raised later. Measured here: loading the question bank costs about 36 MB, the
+bare process about 80 MB. Estimate: Telegram adds roughly 30-60 MB, discord.js
+more. The real limit is CPU: the database calls are synchronous and have stalled
+the event loop before, and in one process a stall pauses every platform. Not yet
+checked: whether bot-hosting.net's rules allow WhatsApp bots.
 
 ---
 
