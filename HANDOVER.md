@@ -443,3 +443,11 @@ Reverse-engineered long-running connection strategies from `lyfe00011/levanter` 
 - Reconnect: exponential backoff (3s to 60s) for repeated quick failures; a throwing reconnect attempt is retried instead of leaving the bot dead; IPv4-first DNS.
 - Close logs now include `detail=` (WhatsApp's own reason attrs) for 401/403 diagnosis.
 - Finding: the server DB copy had 6 `wa_dead_sessions` rows (2026-12-07 to 12-11), gaps 1.4h to 2 days. Those are server-side 401 logouts, which code cannot fully prevent. wa_keys held only creds (unregistered) - the session must be re-paired.
+
+### Baileys upgrade 7.0.0-rc14 -> 7.2.2 (2026-12-14)
+- Reason: bot connected and sent but never received others' messages (upstream Baileys #2908/#2901, rc14). Details and caveats: `docs/roadmap-sending-and-multiplatform.md` section 4.
+- `libsignal` override removed (7.2.2 pulls libsignal 7.0.1, Rust/WASM core). `getMessage` returns only our own sends (baileys >= 7.0.2 requirement).
+- `getGroupAdmins` now maps lid->phone via `p.phoneNumber` (`p.jid` never existed).
+- Known gap: the deaf-socket pre-key repair never trips any more (libsignal 7 does not log to the console, so `getDecryptFailCount()` stays 0).
+- Stream-error mapping changed upstream: non-replaced conflict / code 516 = 401 loggedOut, code-less = 408.
+- Not verified on a live connection yet. goalnotif-bot (separate repo, own copy of transport/wa.js) still needs the same upgrade.

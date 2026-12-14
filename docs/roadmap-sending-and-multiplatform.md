@@ -358,6 +358,65 @@ the string over. Only worth building if customers will pair numbers; for one
 number the existing flow already works. A site would hold the creds briefly, so
 it must be run by the owner and close its pairing socket before the bot starts.
 
+### Follow-up 2026-12-14 (later): "connected but never receives" and the Baileys upgrade
+
+**Status:** committed and pushed (`294af77`), tests pass, **not yet tried on a
+live connection**. Done after the live logs showed the bot sending fine but
+receiving nothing from other people.
+
+**Evidence (from server logs, both wcg-bot and goalnotif-bot on the same
+number, 3 linked devices incl. Levanter, which does not have the problem):**
+`inbound 5m` showed only `byType=append` echoes of the bot's own sends and
+`SILENT 5m` after reconnects, in groups that are always active, with
+`decryptFails=0`. Reconnects (428 connectionClosed every 25-40 min) did not
+fix it. `MARK_ONLINE=true` and `WA_LOG_LEVEL=error` made no difference (the
+owner set them in the env file; whether the panel applied them was not
+confirmed). Note `decryptFails=0` proves nothing: it only counted libsignal
+console lines, and baileys reports "failed to decrypt message" through its own
+logger, which is silent by default.
+
+**Cause (best evidence, not proven):** we ran `baileys 7.0.0-rc14` (Jul 2026).
+Upstream issue WhiskeySockets/Baileys #2908 is the same symptom (socket open,
+outbound works, `messages.upsert` never fires, rc14) and is still open; #2901
+(rc13/rc14 rebuild Signal sessions with contacts on nearly every send, group
+sender keys then fail to decrypt) was fixed on master on 2026-12-11. Levanter
+uses its own private Baileys fork, not npm rc14, which likely explains why it
+works on the same number. 7.0.2 and 7.2.2 are also security releases (handshake
+certificate check, retry receipts, remote crashes, link-preview SSRF).
+
+**Change:** `baileys` 7.0.0-rc14 -> **7.2.2**, `libsignal` override removed
+(7.2.2 needs libsignal ^7.0.1, now a Rust/WASM core). `getMessage` now returns
+only messages WE sent (required since 7.0.2: retry receipts are answered only
+with own sends), so inbound messages are no longer cached. Fixed
+`getGroupAdmins` learning the lid->phone map from `p.jid` (never existed) -
+participants carry `phoneNumber`. Checked: all baileys imports still exist,
+`store/auth.js` is generic over key category so the new `message-secret` type
+round-trips, rc14-era session rows still decode (no forced re-pair expected).
+
+**Things that changed behavior, read before debugging:**
+
+- Stream errors now follow WhatsApp Web: a `<conflict>` of type `replaced` is
+  440; any other conflict, or code 516, is 401 loggedOut (device removed);
+  a stream error with no code is 408. Our 401 handler (wipe, mark dead, exit)
+  is the correct response. rc14 mapped most of these to 500 badSession.
+- **The deaf-socket pre-key repair is now inert.** libsignal 7 prints nothing
+  to the console, so `quiet.js`' patterns never match and
+  `getDecryptFailCount()` stays 0, so `shouldRepairPreKeys` can never trip.
+  Possible follow-up: count baileys' own "failed to decrypt message" error
+  (would need a pino stream/hook on `waLogger`; level `silent` drops it).
+- Images still send without `sharp`/`jimp` installed, but without a thumbnail
+  (baileys logs "failed to obtain extra info" at warn level only).
+- `uploadPreKeys()` now uploads 812 keys by default (bigger batch, harmless).
+- Optional `listIds` is not implemented in our key store, so cleared-chat
+  `message-secret` rows are never pruned (slow `wa_keys` growth).
+
+**Next steps:** deploy wcg-bot, watch ~30 min for `notify=` in `inbound 5m`
+(set `WA_LOG_LEVEL=error` for the first run). If still silent, unlink the
+device and re-pair **once** (the upgrade stops new damage but does not repair
+sessions that are already broken, per #2901). Port the same upgrade to
+goalnotif-bot only after wcg-bot has run a few hours; it has its own copy of
+`transport/wa.js`.
+
 ### Advice given to the owner
 
 1. Deploy, re-pair, do not send anything in the first minutes after pairing,
@@ -373,4 +432,5 @@ it must be run by the owner and close its pairing socket before the bot starts.
 
 - Multiple WhatsApp numbers (a session pool, group-to-number mapping, separate
   auth state per number). Revisit when there are paying users.
-- Upgrading Baileys.
+- ~~Upgrading Baileys~~ - done 2026-12-14 (rc14 -> 7.2.2), see section 4.
+  Future upgrades: re-read the release notes for behavior changes first.
