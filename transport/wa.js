@@ -199,7 +199,9 @@ function resetInboundStats() {
   inboundStats = { total: 0, byType: {}, noPayload: 0, echo: 0, dispatched: 0 };
 }
 
-// Bounded message cache for getMessage (retry receipts)
+// Bounded message cache for getMessage (retry receipts). Since baileys 7.0.2 the
+// socket answers a retry receipt ONLY with a message this device sent, so only
+// our own sends are cached (see send()); inbound messages are not.
 const MESSAGE_CACHE_CAP = 1000;
 const messageCache = new Map();
 
@@ -725,7 +727,6 @@ export async function connect(onMessage, appLogger, onConnected, existingDb) {
           `raw jid=${msg.key.remoteJid} fromMe=${msg.key.fromMe} id=${msg.key.id} ` +
           `keys=${Object.keys(msg.message ?? {}).join(',') || 'none'}`
         );
-        if (msg.message) cacheMessage(msg.key.id, msg.message);
         if (shouldSkip(msg.key, sentIds)) { inboundStats.echo++; logger.debug('  skip: own echo'); continue; }
 
         let text;
@@ -861,7 +862,7 @@ export async function getGroupAdmins(jid) {
     if (!metadata) return [];
     const admins = [];
     for (const p of metadata.participants || []) {
-      if (p.lid && p.jid) rememberLidPhone(p.lid, p.jid);
+      if (p.lid && p.phoneNumber) rememberLidPhone(p.lid, p.phoneNumber);
       if (p.admin === 'admin' || p.admin === 'superadmin') admins.push(p.id);
     }
     groupAdminCache.set(jid, { admins, ts: now });
