@@ -435,3 +435,11 @@ Reverse-engineered long-running connection strategies from `lyfe00011/levanter` 
    - Messages without text payloads (stickers, audio, reactions, media) from peers now refresh `lastDispatchAt` so non-text traffic counts as valid socket liveness.
 4. **Optimized Socket Keep-Alive:**
    - `keepAliveIntervalMs` set to 30,000ms.
+
+### Connection hardening round 2 (2026-12-14, ideas from a peer bot's sessionManager.js)
+- `cachedGroupMetadata` now supplied (5 min cache, invalidated on group/participant events); before, every group send did a network groupMetadata query.
+- Outgoing messages cached for `getMessage` so retry receipts for our own sends work.
+- WA version: web version first, baileys fallback, 6h cache, refetched on a 405 close.
+- Reconnect: exponential backoff (3s to 60s) for repeated quick failures; a throwing reconnect attempt is retried instead of leaving the bot dead; IPv4-first DNS.
+- Close logs now include `detail=` (WhatsApp's own reason attrs) for 401/403 diagnosis.
+- Finding: the server DB copy had 6 `wa_dead_sessions` rows (2026-12-07 to 12-11), gaps 1.4h to 2 days. Those are server-side 401 logouts, which code cannot fully prevent. wa_keys held only creds (unregistered) - the session must be re-paired.

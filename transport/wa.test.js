@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
 import { useSqliteAuthState } from '../store/auth.js'
 
-const { shouldForceReconnect, shouldRepairPreKeys, shouldForceFlush, armGraceFallback, withTimeout, wipeAllForReset, shouldIgnoreJid, phoneFormOf, resolvePn, isStaleMessage, STALE_MESSAGE_MS, reconnectDelay, nextReplacedStreak, REPLACED_STABLE_MS } = await import('./wa.js')
+const { shouldForceReconnect, shouldRepairPreKeys, shouldForceFlush, armGraceFallback, withTimeout, wipeAllForReset, shouldIgnoreJid, phoneFormOf, resolvePn, isStaleMessage, STALE_MESSAGE_MS, reconnectDelay, nextReplacedStreak, REPLACED_STABLE_MS, nextFailStreak, failBackoffDelay, describeCloseData } = await import('./wa.js')
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
@@ -297,6 +297,40 @@ const tests = [
       assert.equal(isStaleMessage({}, now), false)
       // protobuf Long-like values coerce via Number()
       assert.equal(isStaleMessage({ messageTimestamp: { valueOf: () => (now - 3_600_000) / 1000 } }, now), true)
+    },
+  },
+  {
+    name: 'fail streak: short-lived closes increment, a >=30s connection resets it',
+    fn: () => {
+      assert.equal(nextFailStreak({ streak: 0, upMs: 1000 }), 1)
+      assert.equal(nextFailStreak({ streak: 4, upMs: 29_999 }), 5)
+      assert.equal(nextFailStreak({ streak: 4, upMs: 30_000 }), 0)
+      assert.equal(nextFailStreak({ streak: 9, upMs: 600_000 }), 0)
+    },
+  },
+  {
+    name: 'fail backoff: 3s at streak 0/1, doubles per consecutive failure, caps at 60s',
+    fn: () => {
+      assert.equal(failBackoffDelay(0), 3000)
+      assert.equal(failBackoffDelay(1), 3000)
+      assert.equal(failBackoffDelay(2), 6000)
+      assert.equal(failBackoffDelay(3), 12000)
+      assert.equal(failBackoffDelay(5), 48000)
+      assert.equal(failBackoffDelay(50), 60000)
+    },
+  },
+  {
+    name: 'describeCloseData: no data -> empty, attrs serialized, truncated at 200, circular never throws',
+    fn: () => {
+      assert.equal(describeCloseData(undefined), '')
+      assert.equal(describeCloseData(null), '')
+      assert.equal(describeCloseData({ attrs: { code: 403, reason: 'forbidden' } }), '{"code":403,"reason":"forbidden"}')
+      assert.equal(describeCloseData({ code: 401 }), '{"code":401}')
+      assert.equal(describeCloseData({ attrs: { reason: 'x'.repeat(500) } }).length, 200)
+      const circular = { attrs: {} }
+      circular.attrs.self = circular
+      assert.doesNotThrow(() => describeCloseData(circular))
+      assert.equal(describeCloseData(circular), '')
     },
   },
 ]

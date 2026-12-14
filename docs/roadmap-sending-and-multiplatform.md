@@ -278,6 +278,97 @@ A real T&C document is for the owner or someone qualified to word.
 
 ---
 
+## 4. Connection hardening and the WhatsApp logouts (2026-12-14)
+
+**Status:** code done and committed, tests pass, **not yet tried on the live
+bot**. Nothing here is on the roadmap order above; it came from the owner asking
+why the bot disconnects prematurely. Review only, no new feature work started.
+
+### Where it came from
+
+The owner got `sessionManager.js` from another bot author (Zenon, "Xmd" bot,
+Baileys 7, multi-user, controlled through a Telegram bot) and asked how to use
+it. It was **not** dropped in: it is tied to Telegram user IDs, his own
+`zenon-engine`, and one process holding many WhatsApp numbers. Only ideas were
+ported into `transport/wa.js`.
+
+### Main observation (read this first)
+
+The server copy of `wcg.db` had **6 rows in `wa_dead_sessions`**, from about
+2026-12-07 to 2026-12-11, gaps from 1.4 hours to 2 days. Each row is a 401
+`loggedOut` that **WhatsApp's server sent** (Baileys `socket.js` turns a
+`failure reason=401` node into `loggedOut`). Reconnect bugs cannot cause that.
+That copy also held only an unregistered creds row and no Signal keys, so it
+needs a fresh pairing, and about 66 of its 72 MB is free pages (a `VACUUM`
+would reclaim it). The timing overlaps the anti-spam pacing experiments, but the
+cause is unproven. The new `detail=` in the close log is meant to settle it.
+
+### Changed in `transport/wa.js` (tests in `transport/wa.test.js`, 40 pass)
+
+- **`cachedGroupMetadata`** is now supplied (`getGroupMeta`, 5 min cache, cap
+  500, cleared on `group-participants.update` and `groups.update`). Baileys
+  calls it on every group send; without it each send made a network
+  `groupMetadata` query. `getGroupAdmins` now uses the same cache.
+- **Own sends are cached** for `getMessage`, so retry receipts for messages we
+  sent can be re-encrypted. Before, only inbound messages were cached and the
+  retry was silently skipped.
+- **`resolveWaVersion`**: web version first (`fetchLatestWaWebVersion`), Baileys'
+  GitHub list second, 6 h cache, refetched after a 405 close. Before: fetched
+  once per process, never refreshed.
+- **Reconnect**: `nextFailStreak` / `failBackoffDelay` give 3 s, 6 s, 12 s ...
+  capped at 60 s for repeated quick failures (a connection up 30 s or more
+  resets it); 440 keeps its own existing backoff; 405 waits at least 10 s. A
+  reconnect attempt that throws is now retried (`scheduleReconnect`); before it
+  was an unhandled rejection and the bot stayed dead. `shutdown()` clears the
+  timer.
+- **IPv4-first DNS** (`dns.setDefaultResultOrder('ipv4first')`) for container
+  hosts. Baileys' keepalive closes with 408 after 35 s of no received data, so
+  a bad network path shows up as 408s.
+- **Diagnostics**: `describeCloseData` appends `detail=<WhatsApp's attrs>` to
+  the Disconnected and Logged out log lines.
+- Not changed on purpose: browser string (only used at pairing), `MARK_ONLINE`,
+  the watchdogs, the `loggedOut` wipe-and-exit.
+
+### Deliberately not taken from Zenon's file
+
+- Wiping the session folder on 403 or badSession (can destroy a good session).
+- The `❉` prefix, small-caps rewriting and emoji replacement (his branding, not
+  an anti-ban measure). His "nobody got banned" claim is anecdotal: his bots
+  run on personal numbers answering occasional commands, ours is a game bot
+  sending a lot into groups.
+- Multi-user session maps and per-user limits.
+
+### What Zenon's Telegram part actually is
+
+His Telegram bot is only a **pairing panel**: a person sends their phone number,
+his program calls `requestPairingCode`, the bot returns the code, the person
+enters it in WhatsApp Linked Devices, and their own number then runs his bot.
+The WhatsApp link is the same Baileys connection we use, so it adds no
+stability or ban protection. It lets many people link their own numbers, which
+is the "multiple WhatsApp numbers" item under "Not now". It is **not** Stage B
+(a real Telegram games bot on the official API); do not confuse the two.
+
+### Session-ID sites (levanter-style)
+
+We already have the core of it: after pairing, `connect()` prints a base64
+`SESSION_ID` (`store/auth.js` `encodeCreds`) that goes into `.env` or the panel
+and is loaded on boot, with `wa_dead_sessions` blocking reuse of a logged-out
+one. What such sites add is a web page that does the pairing for you and hands
+the string over. Only worth building if customers will pair numbers; for one
+number the existing flow already works. A site would hold the creds briefly, so
+it must be run by the owner and close its pairing socket before the bot starts.
+
+### Advice given to the owner
+
+1. Deploy, re-pair, do not send anything in the first minutes after pairing,
+   never run the same `SESSION_ID` on two hosts.
+2. Wait for the next disconnect and read `detail=` before building more.
+3. Use a dedicated number and fewer groups.
+4. Telegram games bot (Stage B) remains the only fix for ban risk. Order stays:
+   risk notice, Stage A (with the DB id migration planned first), Stage B.
+
+---
+
 ## Not now
 
 - Multiple WhatsApp numbers (a session pool, group-to-number mapping, separate

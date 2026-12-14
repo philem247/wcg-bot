@@ -1,11 +1,15 @@
-import { default as makeWASocket, useMultiFileAuthState, DisconnectReason, Browsers, fetchLatestBaileysVersion, isJidBroadcast, isJidNewsletter, makeCacheableSignalKeyStore } from 'baileys';
+import { default as makeWASocket, useMultiFileAuthState, DisconnectReason, Browsers, fetchLatestBaileysVersion, fetchLatestWaWebVersion, isJidBroadcast, isJidNewsletter, makeCacheableSignalKeyStore } from 'baileys';
 import pino from 'pino';
+import dns from 'node:dns';
 import { DatabaseSync } from 'node:sqlite';
 import { SESSION_DIR, SESSION_ID, PHONE_NUMBER, WA_LOG_LEVEL, STALL_TIMEOUT_MS, SILENCE_TIMEOUT_MS, BUFFER_FLUSH_TIMEOUT_MS, PURGE_SIGNAL_ON_BOOT, RESET_SESSION, MARK_ONLINE } from '../config.js';
 import { useSqliteAuthState, encodeCreds } from '../store/auth.js';
 import { parseCommand } from './commands.js';
 import { toNumber } from './admin.js';
 import { getDecryptFailCount } from './quiet.js';
+
+// Container hosts can hang on IPv6 DNS resolution; prefer IPv4 addresses.
+try { dns.setDefaultResultOrder('ipv4first'); } catch {}
 
 let sock;
 let onMessageHandler;
@@ -58,7 +62,57 @@ export function reconnectDelay({ reason, streak }) {
   if (reason !== DisconnectReason.connectionReplaced || streak <= 0) return RECONNECT_DELAY;
   return Math.min(RECONNECT_DELAY * 2 ** streak, REPLACED_MAX_DELAY_MS);
 }
+
+// Generic-close fail streak: a close after less than 30s up means the reconnect
+// did not fix anything, so the next wait doubles (capped at 60s). A socket that
+// stayed up long enough resets it.
+const FAIL_STABLE_MS = 30_000;
+const FAIL_MAX_DELAY_MS = 60_000;
+let failStreak = 0;
+
+export function nextFailStreak({ streak, upMs }) {
+  return upMs >= FAIL_STABLE_MS ? 0 : streak + 1;
+}
+
+export function failBackoffDelay(streak) {
+  if (streak <= 1) return RECONNECT_DELAY;
+  return Math.min(RECONNECT_DELAY * 2 ** (streak - 1), FAIL_MAX_DELAY_MS);
+}
+
+// WhatsApp's own close reason (401/403 etc.) is carried in
+// lastDisconnect.error.data; without it the log only shows a numeric status.
+// Never throws: circular/odd payloads just yield ''.
+export function describeCloseData(data) {
+  if (!data) return '';
+  try {
+    const s = JSON.stringify(data?.attrs ?? data);
+    return typeof s === 'string' ? s.slice(0, 200) : '';
+  } catch (_) {
+    return '';
+  }
+}
+
+// One reconnect timer for the process. A throw inside the timer used to be an
+// unhandled rejection that left the bot dead forever; here it feeds the fail
+// streak and schedules another attempt.
+let reconnectTimer = null;
+
+function scheduleReconnect(delay) {
+  if (reconnectTimer) clearTimeout(reconnectTimer);
+  reconnectTimer = setTimeout(async () => {
+    reconnectTimer = null;
+    try {
+      await connect(onMessageHandler, logger, onConnectedHandler);
+    } catch (e) {
+      logger?.error?.({ err: e }, 'Reconnect attempt failed');
+      failStreak += 1;
+      scheduleReconnect(failBackoffDelay(failStreak));
+    }
+  }, delay);
+}
+
 let waVersion = null;
+let waVersionAt = 0;
 
 // Offline-queued messages (baileys upsert type 'append') are delivered in a
 // burst on every (re)connect. A short reconnect's backlog is still live play
@@ -106,6 +160,30 @@ export function withTimeout(promise, timeoutMs, fallback) {
       return result.timedOut ? fallback : result.value;
     }
   );
+}
+
+const WA_VERSION_TTL_MS = 6 * 60 * 60 * 1000;
+
+// Resolves the WhatsApp Web version for makeWASocket, cached for 6h. Tries the
+// web version first, then baileys' GitHub raw-file version; each fetch is
+// bounded because neither has a timeout of its own and a hung one used to stall
+// every reconnect behind it. Never throws: on total failure the previous
+// version (if any) is kept, else makeWASocket's bundled default applies.
+export async function resolveWaVersion({ force = false } = {}) {
+  if (waVersion && !force && Date.now() - waVersionAt < WA_VERSION_TTL_MS) return waVersion;
+  for (const fn of [fetchLatestWaWebVersion, fetchLatestBaileysVersion]) {
+    try {
+      const res = await withTimeout(fn(), VERSION_FETCH_TIMEOUT_MS, null);
+      if (res?.isLatest && Array.isArray(res.version)) {
+        waVersion = res.version;
+        waVersionAt = Date.now();
+        logger?.info?.(`Auth: WhatsApp v${waVersion.join('.')} (${fn.name})`);
+        return waVersion;
+      }
+    } catch (_) {}
+  }
+  logger?.warn?.('Auth: WhatsApp version fetch timed out, using baileys\' bundled version');
+  return waVersion ?? undefined;
 }
 
 // Inbound-path instrumentation only: no effect on parsing/dispatch/reconnect.
@@ -334,6 +412,35 @@ function startSummaryTimer() {
   }, SUMMARY_INTERVAL_MS);
   summaryTimer.unref?.();
 }
+// Baileys calls cachedGroupMetadata on every group send; without it each send
+// does a fresh network groupMetadata query. 5 min is short enough to pick up
+// participant/admin changes, and the group-participants.update /
+// groups.update listeners below invalidate on real changes anyway.
+const GROUP_META_TTL_MS = 5 * 60 * 1000;
+const GROUP_META_CAP = 500;
+const groupMetaCache = new Map(); // jid -> { meta, ts }
+
+// ponytail: bounded cache instead of a real LRU — cap 500, evict oldest, same
+// style as the lid map.
+export async function getGroupMeta(jid) {
+  const cached = groupMetaCache.get(jid);
+  const now = Date.now();
+  if (cached && now - cached.ts < GROUP_META_TTL_MS) return cached.meta;
+  if (!sock) return null;
+  try {
+    const meta = await withTimeout(sock.groupMetadata(jid), GROUP_METADATA_TIMEOUT_MS, null);
+    if (meta === null) return null;
+    groupMetaCache.set(jid, { meta, ts: now });
+    while (groupMetaCache.size > GROUP_META_CAP) {
+      groupMetaCache.delete(groupMetaCache.keys().next().value);
+    }
+    return meta;
+  } catch (e) {
+    logger?.warn({ err: e }, `Group metadata query failed for ${jid}`);
+    return undefined;
+  }
+}
+
 const groupAdminCache = new Map(); // jid -> { admins, ts }
 
 // ponytail: bounded lid->phone map instead of a real LRU/persistent store — we only
@@ -462,19 +569,10 @@ export async function connect(onMessage, appLogger, onConnected, existingDb) {
   }
   const { state, saveCreds } = authState;
 
-  // Fetched once per process, not on every reconnect: it's a GitHub raw-file
-  // download with no timeout of its own, so a slow/hung fetch used to stall
-  // every reconnect behind it. Bounded; on timeout baileys' bundled version
-  // is used (version left unset so makeWASocket's default applies).
-  if (!waVersion) {
-    const fetched = await withTimeout(fetchLatestBaileysVersion(), VERSION_FETCH_TIMEOUT_MS, null);
-    if (fetched?.version) {
-      waVersion = fetched.version;
-      logger.info(`Auth: fetched WhatsApp v${waVersion.join('.')} (isLatest: ${fetched.isLatest})`);
-    } else {
-      logger.warn('Auth: WhatsApp version fetch timed out, using baileys\' bundled version');
-    }
-  }
+  // Cached for 6h across reconnects (see resolveWaVersion): it is a network
+  // fetch with no timeout of its own, so a slow/hung fetch used to stall every
+  // reconnect behind it.
+  await resolveWaVersion({});
 
   sock = makeWASocket({
     ...(waVersion ? { version: waVersion } : {}),
@@ -492,9 +590,24 @@ export async function connect(onMessage, appLogger, onConnected, existingDb) {
     syncFullHistory: false,
     shouldSyncHistoryMessage: () => false,
     getMessage: async (key) => messageCache.get(key.id),
+    cachedGroupMetadata: async (jid) => (await getGroupMeta(jid)) ?? undefined,
   });
 
   sock.ev.on('creds.update', saveCreds);
+
+  // Keep the group metadata cache honest: any participant or group change
+  // invalidates both the metadata and the derived admin list for that group.
+  sock.ev.on('group-participants.update', ({ id }) => {
+    groupMetaCache.delete(id);
+    groupAdminCache.delete(id);
+  });
+  sock.ev.on('groups.update', (updates) => {
+    for (const u of updates ?? []) {
+      if (!u?.id) continue;
+      groupMetaCache.delete(u.id);
+      groupAdminCache.delete(u.id);
+    }
+  });
 
   // Request pairing code if not registered (before open)
   let pairingCodeRequested = false;
@@ -554,28 +667,43 @@ export async function connect(onMessage, appLogger, onConnected, existingDb) {
       if (shuttingDown) return; // shutdown() closed this on purpose - do not reconnect
       const reason = lastDisconnect?.error?.output?.statusCode;
       const reasonName = disconnectReasonName(reason);
+      const detail = describeCloseData(lastDisconnect?.error?.data);
       if (reason === DisconnectReason.loggedOut) {
         // Mark first, then wipe: the mark lives outside wa_keys and is what
         // stops the next boot from reloading these dead creds out of SESSION_ID.
         authState.markLoggedOut();
         authState.wipeAll();
-        logger.error(`Logged out (${reason} ${reasonName}). Session is dead and has been wiped from the database. The next start ignores the old SESSION_ID and prints a pairing code — re-pair, then replace SESSION_ID with the new one it prints.`);
+        logger.error(`Logged out (${reason} ${reasonName}). Session is dead and has been wiped from the database. The next start ignores the old SESSION_ID and prints a pairing code — re-pair, then replace SESSION_ID with the new one it prints.${detail ? ` detail=${detail}` : ''}`);
         process.exit(1);
       } else if (reason === DisconnectReason.restartRequired) {
         logger.info(`Pairing complete, restarting connection (this is normal) [${reason} ${reasonName}, up ${upSec}s]`);
         sock.ev.removeAllListeners();
-        connect(onMessage, logger, onConnected);
+        scheduleReconnect(0);
 
       } else {
-        replacedStreak = nextReplacedStreak({ reason, streak: replacedStreak, upMs: upSec * 1000 });
-        const delay = reconnectDelay({ reason, streak: replacedStreak });
+        const upMs = upSec * 1000;
+        replacedStreak = nextReplacedStreak({ reason, streak: replacedStreak, upMs });
+        let delay;
+        if (reason === DisconnectReason.connectionReplaced) {
+          delay = reconnectDelay({ reason, streak: replacedStreak });
+        } else {
+          failStreak = nextFailStreak({ streak: failStreak, upMs });
+          delay = failBackoffDelay(failStreak);
+        }
+        if (reason === 405) {
+          // 405 (version rejected — not a DisconnectReason name in every
+          // version): refetch the WhatsApp version on the next connect.
+          waVersion = null;
+          waVersionAt = 0;
+          delay = Math.max(delay, 10_000);
+        }
         if (reason === DisconnectReason.connectionReplaced) {
           logger.warn(`Connection replaced (${reason}) — another client is using this WhatsApp session (a second bot instance on another host?). Backing off ${Math.round(delay / 1000)}s before reconnecting (replaced ${replacedStreak}x in a row). Stop the other instance.`);
         } else {
-          logger.info(`Disconnected (${reason} ${reasonName}) after ${upSec}s connected, reconnecting in ${delay}ms...`);
+          logger.info(`Disconnected (${reason} ${reasonName}) after ${upSec}s connected, reconnecting in ${delay}ms...${detail ? ` detail=${detail}` : ''}`);
         }
         sock.ev.removeAllListeners();
-        setTimeout(() => connect(onMessage, logger, onConnected), delay);
+        scheduleReconnect(delay);
       }
     }
   });
@@ -674,6 +802,9 @@ export async function send(jid, payload) {
     }
     const result = await sock.sendMessage(jid, content, quoted ? { quoted } : {});
     addSentId(sentIds, result?.key?.id);
+    // Cache our own sends too: retry receipts for messages WE sent arrive with
+    // a key we cannot re-derive the plaintext from otherwise.
+    cacheMessage(result?.key?.id, result?.message);
     if (typing) { try { await sock.sendPresenceUpdate('paused', jid); } catch {} }
   } catch (e) {
     logger?.error({ err: e }, `Failed to send message to ${jid}`);
@@ -698,6 +829,8 @@ export function shutdown() {
   watchdogTimer = null;
   cancelGraceFallback();
   cancelBufferFlushTimer();
+  clearTimeout(reconnectTimer);
+  reconnectTimer = null;
   if (!sock) return;
   sock.end(undefined);
 }
@@ -720,11 +853,12 @@ export async function getGroupAdmins(jid) {
 
   if (!sock) return [];
   try {
-    const metadata = await withTimeout(sock.groupMetadata(jid), GROUP_METADATA_TIMEOUT_MS, null);
+    const metadata = await getGroupMeta(jid);
     if (metadata === null) {
       logger?.warn(`Group admins query timed out for ${jid}`);
       return [];
     }
+    if (!metadata) return [];
     const admins = [];
     for (const p of metadata.participants || []) {
       if (p.lid && p.jid) rememberLidPhone(p.lid, p.jid);
