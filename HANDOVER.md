@@ -450,4 +450,5 @@ Reverse-engineered long-running connection strategies from `lyfe00011/levanter` 
 - `getGroupAdmins` now maps lid->phone via `p.phoneNumber` (`p.jid` never existed).
 - Known gap: the deaf-socket pre-key repair never trips any more (libsignal 7 does not log to the console, so `getDecryptFailCount()` stays 0).
 - Stream-error mapping changed upstream: non-replaced conflict / code 516 = 401 loggedOut, code-less = 408.
-- Not verified on a live connection yet. goalnotif-bot (separate repo, own copy of transport/wa.js) still needs the same upgrade.
+- Verified live 2026-12-14: bot responds again after deploy, no re-pair needed. With ``WA_LOG_LEVEL=error`` the first minute shows ``no sender key record`` decrypt errors for group messages; they are the sender keys being re-learned and fade as people chat. One unexplained non-fatal ``SyntaxError ... position 15`` was logged ~17 s after connect.
+- goalnotif-bot (separate repo, own copy of transport/wa.js) still needs the same upgrade.

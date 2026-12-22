@@ -360,9 +360,22 @@ it must be run by the owner and close its pairing socket before the bot starts.
 
 ### Follow-up 2026-12-14 (later): "connected but never receives" and the Baileys upgrade
 
-**Status:** committed and pushed (`294af77`), tests pass, **not yet tried on a
-live connection**. Done after the live logs showed the bot sending fine but
-receiving nothing from other people.
+**Status:** committed and pushed (`294af77`), tests pass, **deployed
+2026-12-14 ~22:57 and confirmed working live: the bot responds to commands
+again, no re-pair needed.** Done after the live logs showed the bot sending
+fine but receiving nothing from other people.
+
+**Live result:** with `WA_LOG_LEVEL=error` the first minute after boot logged a
+burst of `failed to decrypt message: no sender key record` (all `skmsg`, group
+messages, mostly `@lid` participants). That was the real fault, hidden before
+because the baileys logger was silent: the bot had no sender keys for those
+members. Baileys 7.2.2 sends retry requests and the keys are re-learned as
+people chat, so it self-heals without re-linking. One `SyntaxError: Unexpected
+non-whitespace character after JSON at position 15` was logged ~17 s after
+connect (source not identified; stack was truncated by the panel; not our own
+`JSON.parse` calls, which catch their own errors; likely a baileys newsletter
+mex notification or app-state parse). It happened once and is non-fatal; if it
+recurs, capture the `msg` field at the end of the log line.
 
 **Evidence (from server logs, both wcg-bot and goalnotif-bot on the same
 number, 3 linked devices incl. Levanter, which does not have the problem):**
@@ -410,12 +423,14 @@ round-trips, rc14-era session rows still decode (no forced re-pair expected).
 - Optional `listIds` is not implemented in our key store, so cleared-chat
   `message-secret` rows are never pruned (slow `wa_keys` growth).
 
-**Next steps:** deploy wcg-bot, watch ~30 min for `notify=` in `inbound 5m`
-(set `WA_LOG_LEVEL=error` for the first run). If still silent, unlink the
-device and re-pair **once** (the upgrade stops new damage but does not repair
-sessions that are already broken, per #2901). Port the same upgrade to
-goalnotif-bot only after wcg-bot has run a few hours; it has its own copy of
-`transport/wa.js`.
+**Next steps:** keep `WA_LOG_LEVEL=error` for about a day (it is the only way
+to see decrypt failures; noisy for the first hour, then quiet) and watch
+`inbound 5m` for `notify=` rising and no long `SILENT` runs. Do not restart
+repeatedly while sender keys rebuild. Only if decrypt errors persist and
+`notify` stays at 0, unlink the device and re-pair **once** (the upgrade stops
+new damage but does not repair already-broken sessions, per #2901). Port the
+same upgrade to goalnotif-bot (separate repo, own copy of `transport/wa.js`,
+same symptom) once wcg-bot has run a few stable hours; not done yet.
 
 ### Advice given to the owner
 
@@ -425,6 +440,42 @@ goalnotif-bot only after wcg-bot has run a few hours; it has its own copy of
 3. Use a dedicated number and fewer groups.
 4. Telegram games bot (Stage B) remains the only fix for ban risk. Order stays:
    risk notice, Stage A (with the DB id migration planned first), Stage B.
+
+---
+
+## 5. Spelling bee (top priority from 2026-12-22)
+
+**Status:** built 2026-12-22, uncommitted, tests pass, not yet tried on the live bot. Answering stays as built (first one-word message counts), pending player feedback. Clips run about 13 s, so about 17 s of the 30 s turn remain after one listen. Goes ahead of
+everything left in the order above.
+
+### Rules
+
+- School spelling bee. Knockout turns: players join, each gets their own word in
+  turn, a miss eliminates, last one standing wins.
+- Admin-gated like every command: `/spell` (open), `/spell end`,
+  `/spell bad` (block the last word for good), `/spell stats [all]`. Players
+  type plain `join`; 30 s window, 2 to 16 players.
+- One attempt per turn, 30 s, timer starts after the clip is sent. No `repeat`
+  command (players can replay the clip).
+- Words get harder by round: levelOneNEW, then levelTwoNEW, then levelThreeNEW.
+- If everyone left in a round misses, nobody is eliminated that round.
+- Champion gets a title in `tournament_wins` with type `spelling`.
+- Capitalised words (names) are left out. British and American spellings are both
+  accepted where a pair is known. Phone autocorrect can still help players.
+
+### Audio
+
+- Source: `sabrina-aip/spellcheck` on GitHub,
+  `assets/audio/{levelOneNEW,levelTwoNEW,levelThreeNEW}/<word>.mp3`. Each clip
+  says the word and its meaning, some add etymology. The repo has **no
+  licence** and the owner is not selling the bot for now; revisit before a sale.
+- This repo holds only the word list, never the audio (it is public).
+- A clip is downloaded on first use and cached on the server (cap about 200 MB,
+  oldest deleted first, folder git-ignored). The next player's clip is fetched in
+  advance. A failed download picks another word and never eliminates anyone. If
+  GitHub is unreachable, cached words are used; with too few, the game does not
+  start.
+- Words the source README lists as badly pronounced are blocked from the start.
 
 ---
 

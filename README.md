@@ -1,6 +1,6 @@
 # WCG Bot — WhatsApp Multiplayer Game Bot
 
-A self-hosted WhatsApp bot for group game nights: Word Chain, Trivia, Word Scramble, TicTacToe, Logo Quiz, Riddle Quest, Guess the Flag, Concentration, and head-to-head Trivia and Wordle Tournaments, all running out of one Node process against a single group chat's messages. No database server, no native build step — everything lives in one SQLite file.
+A self-hosted WhatsApp bot for group game nights: Word Chain, Trivia, Word Scramble, TicTacToe, Spelling Bee, Logo Quiz, Riddle Quest, Guess the Flag, Concentration, and head-to-head Trivia and Wordle Tournaments, all running out of one Node process against a single group chat's messages. No database server, no native build step — everything lives in one SQLite file.
 
 ## Requirements
 
@@ -75,6 +75,7 @@ Environment variables (defined in `.env` and read from `config.js`):
 | **Word Chain** | Players take turns submitting words starting with the previous word's last letter; required length rises and the clock shrinks as the game goes on. Last player standing wins. `/wrg` is the random-letter variant. | Elimination |
 | **Trivia** | Multiple-choice questions drawn from `data/trivia.json`, mixed or single-category, no lobby (answering is joining). | Points per correct answer, weekly and all-time leaderboards |
 | **TicTacToe** | Classic 3x3 rules: three in a row wins, marks stay put. A drawn board goes to a trivia sudden death: one mixed-bank question, only the two players can answer, the first correct answer wins, a wrong answer loses on the spot, and 20s of silence is a coin flip. Admin-run tournament: `/ttt` opens a 30s registration window (players type `join`, max 16), then a single-elimination bracket with random pairings and byes, one match at a time with a 10s pause between matches. 45s per move (a missed move forfeits); every match, including a drawn one, ends with a winner. `/ttt bot` plays a single easy-bot game (a draw is decided by the human alone: correct answer wins, wrong or no answer loses). | **Titles recorded, not points** (separate `tournament_wins` count, type `ttt`); bot games are not recorded |
+| **Spelling Bee** | Admin-run knockout: `/spell` opens a 30s registration window (players type `join`, 2 to 16). Players take turns; each gets an audio clip with a word and its meaning, and has one try and 30s (from when the clip is sent) to type the spelling. A miss eliminates, unless everyone in the round misses. Rounds 1, 2 and 3+ use easy, medium and hard words; capitalised names are left out; known British and American spellings both count. Ten hard rounds with nobody going out ends the game with no champion. Clips are downloaded from [sabrina-aip/spellcheck](https://github.com/sabrina-aip/spellcheck) on first use and cached in `data/spelling-cache/` (about 200 MB at most); that repo has no licence, so this repo holds only the word list (`node data/build-spelling-words.mjs`). Phone autocorrect can help players. | **Titles recorded, not points** (`tournament_wins`, type `spelling`) |
 | **Scramble** | 10 rounds, 15s clock per word, 10s gap between rounds. The bot scrambles a dictionary word (4–7 letters); players race to unscramble it. | Race — first correct answer per round wins the point |
 | **Logo Quiz** | 10 rounds, 20s clock, 10s gap. The bot posts a brand-logo image from `data/logos/`; players race to name the brand. Answer matching strips spaces/punctuation to be forgiving. | Race — first correct answer per round wins the point |
 | **Riddle Quest** | 5 riddles per game, 20s clock per riddle, 10s gap between riddles. Drawn from `data/riddles.json`; answers match against a curated alias list, not just the literal answer string. | 1 point per solve, weekly and all-time leaderboards |
@@ -83,7 +84,7 @@ Environment variables (defined in `.env` and read from `config.js`):
 | **Tournament** | Head-to-head single-elimination trivia bracket, byes for non-power-of-two entrant counts. `TOURNAMENT_CLOCK_SECONDS = 10` per question (tighter than group trivia's 30s clock, to discourage searching an answer up mid-match), `MATCH_START_DELAY_MS = 4000` pause before each match's first question, `REGISTRATION_MS = 20000` (20s) open registration window. An admin drives every round with `/tourney next`. | Race scoring within each match (first correct answer wins the question); a tied match goes to sudden death |
 | **Wordle Tournament** | Head-to-head single-elimination bracket, same byes/registration shape as Tournament above, but each player gets their **own** secret word rather than sharing one — a shared word in a public group leaks every guess to the opponent for free (see the design spec). 6 guesses, 20s cooldown between a player's own guesses, 3-minute match clock. `/wordle start [easy\|medium\|hard]` picks the tier for the whole bracket: easy = 5-letter words, medium = 6, hard = 7 (mirrors Word Chain's easy/medium/hard naming). Guess by typing the word directly, no command prefix. An unresolved match (nobody solves, or the clock expires) goes to a single sudden-death round (4 guesses, 2-minute clock) decided by progress if still level, then a coin flip as the last resort. | First to solve wins the match outright; **titles recorded, not points** — same shape as Tournament's `tournament_wins`, kept as a separate count via a `type` column so the two boards never merge |
 
-Starting any game (Word Chain, Trivia, Scramble, Logo Quiz, Riddle Quest, Guess the Flag, Concentration, Wordle Tournament, TicTacToe, or a Tournament) requires a bot admin, group admin, owner, or global admin — this is enforced the same way for every mode.
+Starting any game (Word Chain, Trivia, Scramble, Logo Quiz, Riddle Quest, Guess the Flag, Concentration, Wordle Tournament, TicTacToe, Spelling Bee, or a Tournament) requires a bot admin, group admin, owner, or global admin — this is enforced the same way for every mode.
 
 ## Commands
 
@@ -122,6 +123,15 @@ Prefix all commands with `/` (or your custom `PREFIX`):
 | `/ttt bot` | single game against the easy bot (not recorded) |
 | `/ttt end` | stop the registration, bracket or bot game |
 | `/ttt stats [all]` | TicTacToe titles board, weekly (or all-time) |
+
+### Spelling Bee (start: admins only)
+
+| Command | Does |
+|---------|------|
+| `/spell` | open registration (30s); players type `join`, then type the word they hear on their turn |
+| `/spell end` | stop the current spelling bee |
+| `/spell bad` | never use the last played word again (bad clip); a live turn gets a new word |
+| `/spell stats [all]` | Spelling Bee titles board, weekly (or all-time) |
 
 ### Logo Quiz (start: admins only)
 
@@ -180,6 +190,7 @@ Prefix all commands with `/` (or your custom `PREFIX`):
 | `/trivia stats [all]` | trivia weekly (or all-time) leaderboard |
 | `/scramble stats [all]` | scramble weekly (or all-time) leaderboard |
 | `/ttt stats [all]` | TicTacToe titles, weekly (or all-time) (bot games are not counted) |
+| `/spell stats [all]` | Spelling Bee titles, weekly (or all-time) |
 | `/logo stats [all]` | logo quiz weekly (or all-time) leaderboard |
 | `/riddle stats [all]` | riddle quest weekly (or all-time) leaderboard |
 | `/flag stats [all]` | guess the flag weekly (or all-time) leaderboard |

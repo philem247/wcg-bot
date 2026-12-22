@@ -231,6 +231,63 @@ export function render(event) {
       return { text: lines.join('\n'), mentions }
     }
 
+    case 'spell_registration_open':
+      return {
+        text: `🐝 *SPELLING BEE* 🐝
+
+Type *join* to play (30 seconds, 2 to 16 players).
+
+*How it works*
+• On your turn I tag you and send an audio clip with a word and its meaning
+• Type the word, spelled correctly
+• You get *one try* and 30 seconds. Your first one-word message is your answer
+• Wrong spelling or no answer and you're out
+• If everyone misses in a round, everyone stays
+• Words get harder as the game goes on
+• Last speller standing wins 🏆
+
+Only type when it's your turn. Turn off autocorrect for a fair game 😉`,
+        mentions: [],
+      }
+
+    case 'spell_joined':
+      return { text: `${mention(event.player)} is in 🐝 (${event.count} joined)`, mentions: [event.player] }
+
+    case 'spell_full':
+      return { text: `The game is full (16 players), ${mention(event.player)}.`, mentions: [event.player] }
+
+    case 'spell_start':
+      return { text: `🐝 ${event.players.length} spellers. Let's begin!`, mentions: [] }
+
+    case 'spell_turn':
+      return { text: `🎧 ${mention(event.player)}, your word (Round ${event.round}). Listen, then type the spelling. 30s.`, mentions: [event.player] }
+
+    case 'spell_correct':
+      return { text: `✅ ${mention(event.player)} spelled *${event.word}* correctly.`, mentions: [event.player] }
+
+    case 'spell_wrong':
+      return { text: `❌ Wrong, ${mention(event.player)}. The word was *${event.word}*.`, mentions: [event.player] }
+
+    case 'spell_timeout':
+      return { text: `⏳ Time's up, ${mention(event.player)}. The word was *${event.word}*.`, mentions: [event.player] }
+
+    case 'spell_round_end':
+      return event.out.length === 0
+        ? { text: `😅 Everyone missed, so everyone stays.`, mentions: [] }
+        : { text: `🚫 Out this round: ${event.out.map(mention).join(' ')}`, mentions: [...event.out] }
+
+    case 'spell_champion':
+      return { text: `🏆 ${mention(event.player)} is the Spelling Bee champion!`, mentions: [event.player] }
+
+    case 'spell_terminated': {
+      const why = {
+        no_opponent: `_Not enough players to start. Game terminated._`,
+        stalemate: `Ten rounds without anyone going out. No champion this time.`,
+        no_audio: `I can't get the audio clips right now, so the Spelling Bee is over. No champion.`,
+      }[event.reason]
+      return { text: why ?? `Spelling Bee stopped.`, mentions: [] }
+    }
+
     case 'ttt_t_registration_open':
       return {
         text: `❌⭕ *TICTACTOE TOURNAMENT*

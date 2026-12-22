@@ -198,6 +198,7 @@ function onConnected() {
     `▸ */trivia* — quiz race`,
     `▸ */scramble start* — anagram race`,
     `▸ */ttt* — TicTacToe tournament`,
+    `▸ */spell* — spelling bee`,
     `▸ */logo start* — logo quiz`,
     `▸ */flag start* — guess the flag`,
     `▸ */concentration start* — category elimination`,

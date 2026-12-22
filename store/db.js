@@ -63,6 +63,9 @@ export function openDb(path = process.env.DB_PATH ?? 'wcg.db') {
       jid TEXT NOT NULL, category TEXT NOT NULL, qid TEXT NOT NULL, ts INTEGER NOT NULL,
       PRIMARY KEY (jid, qid)
     );
+    CREATE TABLE IF NOT EXISTS spelling_blocked (
+      word TEXT PRIMARY KEY, ts INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS asked_riddles (
       jid TEXT NOT NULL, rid TEXT NOT NULL, ts INTEGER NOT NULL,
       PRIMARY KEY (jid, rid)
@@ -208,6 +211,12 @@ export function openDb(path = process.env.DB_PATH ?? 'wcg.db') {
   )
   const stmtClearAsked = db.prepare(
     'DELETE FROM asked_questions WHERE jid = ? AND category = ?'
+  )
+  const stmtBlockSpelling = db.prepare(
+    'INSERT OR IGNORE INTO spelling_blocked (word, ts) VALUES (?, ?)'
+  )
+  const stmtBlockedSpelling = db.prepare(
+    'SELECT word FROM spelling_blocked'
   )
   const stmtMarkAskedRiddles = db.prepare(
     'INSERT OR IGNORE INTO asked_riddles (jid, rid, ts) VALUES (?, ?, ?)'
@@ -508,6 +517,15 @@ export function openDb(path = process.env.DB_PATH ?? 'wcg.db') {
     delBan(jid, number) {
       const result = stmtDeleteBan.run(jid, number)
       return result.changes > 0
+    },
+
+    // Spelling bee words with a bad clip (/spell bad); global to the bot.
+    blockSpelling(word, ts) {
+      return stmtBlockSpelling.run(word, ts).changes > 0
+    },
+
+    blockedSpelling() {
+      return stmtBlockedSpelling.all().map(row => row.word)
     },
 
     bans(jid) {

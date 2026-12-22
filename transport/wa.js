@@ -777,15 +777,21 @@ export async function connect(onMessage, appLogger, onConnected, existingDb) {
 // over text/mentions/quoted - a queue entry is either a text message or a
 // reaction, never both (see transport/router.js).
 export async function send(jid, payload) {
+  const { text, mentions, quoted, react, imagePath, audioPath } = payload;
   if (!sock) {
     logger?.error('Socket not connected');
+    // A turn clock starts when a clip resolves as sent, so this must not resolve.
+    if (audioPath) throw new Error('Socket not connected');
     return;
   }
-  const { text, mentions, quoted, react, imagePath } = payload;
   try {
     let content;
     if (react) {
       content = { react };
+    } else if (audioPath) {
+      // A plain audio message (not a voice note); no fileName, it names the word.
+      const { readFileSync } = await import('node:fs');
+      content = { audio: readFileSync(audioPath), mimetype: 'audio/mpeg' };
     } else if (imagePath) {
       const { readFileSync } = await import('node:fs');
       content = { image: readFileSync(imagePath), caption: text };

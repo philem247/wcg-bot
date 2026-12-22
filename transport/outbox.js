@@ -16,7 +16,7 @@ const COSMETIC_QUEUE_THRESHOLD = 5
 const MERGE_MAX_CHARS = 1500
 
 // Plain text only: merging anything else would change what the message means.
-const mergeable = (m) => typeof m.text === 'string' && !m.imagePath && !m.react && !m.quoted && m.kind !== 'turn'
+const mergeable = (m) => typeof m.text === 'string' && !m.imagePath && !m.audioPath && !m.react && !m.quoted && m.kind !== 'turn'
 
 export function createOutbox({ sendFn, logger, isReady = () => true, perChatGapMs = 1500, jitterMs = 500, globalPerSecond = 2, maxConcurrent = 2, random = Math.random }) {
   // ponytail: queues/lastSentAt entries are never removed for a jid that goes
@@ -33,7 +33,8 @@ export function createOutbox({ sendFn, logger, isReady = () => true, perChatGapM
   let droppedCosmetic = 0 // count of 'cosmetic' entries shed at enqueue time, see enqueue()
   let lastNotReadyLog = null // TRACE rate-limit: at most one "pump not-ready" line per 10s
 
-  function enqueue(jid, { text, mentions, quoted, react, imagePath, kind, notBefore }) {
+  // onSent/onFail report the real outcome: queued is not sent (pacing, retries).
+  function enqueue(jid, { text, mentions, quoted, react, imagePath, audioPath, onSent, onFail, kind, notBefore }) {
     let q = queues.get(jid)
     if (!q) { q = []; queues.set(jid, q) }
     if (kind === 'cosmetic' && q.length > COSMETIC_QUEUE_THRESHOLD) {
@@ -48,12 +49,12 @@ export function createOutbox({ sendFn, logger, isReady = () => true, perChatGapM
         if (q[i].kind === 'turn') q.splice(i, 1)
       }
     }
-    q.push({ text, mentions, quoted, react, imagePath, kind, notBefore, attempts: 0 })
+    q.push({ text, mentions, quoted, react, imagePath, audioPath, onSent, onFail, kind, notBefore, attempts: 0 })
     if (TRACE_LOG) logger?.info?.(`TRACE: enqueue jid=${jid} kind=${kind} qlen=${q.length}`)
     while (q.length > QUEUE_CAP) {
       // Prefer dropping cosmetics over other non-turn kinds when shedding load.
       let idx = q.findIndex((m) => m.kind === 'cosmetic')
-      if (idx === -1) idx = q.findIndex((m) => m.kind !== 'turn')
+      if (idx === -1) idx = q.findIndex((m) => m.kind !== 'turn' && !m.audioPath)
       if (idx === -1) break // nothing safe to drop (shouldn't happen: turns stay coalesced to <=1)
       q.splice(idx, 1)
       logger?.warn(`outbox: ${jid} queue over cap (${QUEUE_CAP}), dropped oldest non-turn message`)
@@ -120,7 +121,7 @@ export function createOutbox({ sendFn, logger, isReady = () => true, perChatGapM
 
     if (TRACE_LOG) logger?.info?.(`TRACE: dispatch jid=${jid}`)
     Promise.race([
-      sendFn(jid, { text: msg.text, mentions: msg.mentions, quoted: msg.quoted, react: msg.react, imagePath: msg.imagePath }),
+      sendFn(jid, { text: msg.text, mentions: msg.mentions, quoted: msg.quoted, react: msg.react, imagePath: msg.imagePath, audioPath: msg.audioPath }),
       timeout,
     ])
       .finally(() => clearTimeout(timeoutTimer)) // don't leave a 30s timer alive per message
@@ -128,6 +129,7 @@ export function createOutbox({ sendFn, logger, isReady = () => true, perChatGapM
         if (TRACE_LOG) logger?.info?.(`TRACE: sent jid=${jid}`)
         inFlightChats.delete(jid)
         inFlightCount--
+        notify(msg.onSent)
       })
       .catch((e) => {
         inFlightChats.delete(jid)
@@ -141,8 +143,14 @@ export function createOutbox({ sendFn, logger, isReady = () => true, perChatGapM
           q2.unshift(msg)
         } else {
           logger?.error({ err: e }, `outbox: send to ${jid} failed twice, dropping message`)
+          notify(msg.onFail)
         }
       })
+  }
+
+  // A throwing callback must never look like a failed send (and resend).
+  function notify(cb) {
+    try { cb?.() } catch (e) { logger?.error({ err: e }, 'outbox: send callback failed') }
   }
 
   // Pure w.r.t. time: takes `now`, never reads the clock itself. Callers (start(),

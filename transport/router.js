@@ -8,6 +8,9 @@ import { createCareerPathGame, ROUND_COUNT as CAREERPATH_ROUND_COUNT } from '../
 import { createScrambleGame, SCRAMBLE_COUNT } from '../engine/scramble.js'
 import { createTicTacToeGame, BOT as TTT_BOT } from '../engine/tictactoe.js'
 import { createTicTacToeTournament } from '../engine/tictactoeTournament.js'
+import { createSpellingBee } from '../engine/spellingbee.js'
+import { createSpellingAudio } from './spelling-audio.js'
+import { createSpellingSession, canPlaySpelling } from './spelling.js'
 import { createLogoGame, LOGO_COUNT } from '../engine/logo.js'
 import { createFlagGame, FLAG_COUNT, CLOCK_SECONDS as FLAG_CLOCK_SECONDS } from '../engine/flag.js'
 import { createRiddleGame, RIDDLE_COUNT } from '../engine/riddle.js'
@@ -55,12 +58,20 @@ try {
   // File doesn't exist yet or is invalid — /careerpath reports unavailable, doesn't crash.
 }
 
+// Spelling bee word list, built by data/build-spelling-words.mjs.
+let spellingWords = null
+try {
+  spellingWords = JSON.parse(readFileSync(join('data', 'spelling-words.json'), 'utf8'))
+} catch (e) {
+  // Missing or invalid — /spell reports unavailable.
+}
+
 const MODE_NAMES = new Set(['easy', 'medium', 'hard'])
 
 // Commands a banned player cannot use. Keep every playable mode listed here —
 // a mode missing from this set is a mode a banned player can still start.
 const GAME_COMMANDS = new Set([
-  'wcg', 'wrg', 'trivia', 'scramble', 'logo', 'flag', 'riddle', 'tourney', 'wordle', 'concentration', 'careerpath', 'ttt',
+  'wcg', 'wrg', 'trivia', 'scramble', 'logo', 'flag', 'riddle', 'tourney', 'wordle', 'concentration', 'careerpath', 'ttt', 'spell',
 ])
 
 // Every command handleCommand answers. Anything else is silently ignored
@@ -149,6 +160,17 @@ const KIND_BY_EVENT = {
   ttt_sudden_death: 'turn',
   ttt_over: 'result',
   ttt_terminated: 'result',
+  spell_registration_open: 'lobby',
+  spell_joined: 'lobby',
+  spell_full: 'misc',
+  spell_start: 'result',
+  spell_turn: 'turn',
+  spell_correct: 'result',
+  spell_wrong: 'result',
+  spell_timeout: 'result',
+  spell_round_end: 'result',
+  spell_champion: 'result',
+  spell_terminated: 'result',
   logo_word: 'turn',
   logo_answer: 'result',
   logo_over: 'result',
@@ -308,6 +330,17 @@ export function sendEvents(enqueue, jid, events, quoted, now, db) {
       }
       gameMeta.delete(jid)
     } else if (event.type === 'ttt_terminated') {
+      gameMeta.delete(jid)
+    } else if (event.type === 'spell_champion') {
+      // Title only, like TicTacToe: no per-game leaderboard rows.
+      const pn = gameMeta.get(jid)?.pnMap?.get(event.player)
+      try {
+        db?.recordTournamentWin(jid, pn ?? event.player, now, 'spelling')
+      } catch (e) {
+        // store failure must never break gameplay
+      }
+      gameMeta.delete(jid)
+    } else if (event.type === 'spell_terminated') {
       gameMeta.delete(jid)
     } else if (event.type === 'scramble_word') {
       if (event.index === 1) {
@@ -533,7 +566,12 @@ function formatPending(rows) {
   return { text: `📝 Most-rejected words here:\n${rows.map((r) => `${r.word} x${r.count}`).join('\n')}`, mentions: [] }
 }
 
-export function createRouter({ dict, games, enqueue, logger, getGroupAdmins, db, bank = null, resolvePn = () => undefined }) {
+export function createRouter({ dict, games, enqueue, logger, getGroupAdmins, db, bank = null, resolvePn = () => undefined, spelling = {} }) {
+  const spellWords = spelling.words ?? spellingWords
+  const spellAudio = spelling.audio ?? createSpellingAudio()
+  const spellClock = spelling.clock ?? Date.now
+  const spellStarting = new Set() // jids still checking the clips
+  const lastSpelled = new Map() // jid -> last word whose clip was sent, for /spell bad
   const riddleBank = loadRiddleBank()
   const flagBank = loadFlagBank()
   const wordleBank = loadWordleBank()
@@ -779,6 +817,64 @@ export function createRouter({ dict, games, enqueue, logger, getGroupAdmins, db,
     try { db?.recordGameActivity?.(jid, now) } catch (e) { /* store failure must never break gameplay */ }
     // Bot match: start() posts the first board; tournament: tick() opens registration.
     sendEvents(enqueue, jid, sub === 'bot' ? game.start(now) : game.tick(now), undefined, now, db)
+  }
+
+  async function startSpell(jid, sender, senderPn, now) {
+    const busy = () => {
+      if (!games.has(jid) && !spellStarting.has(jid)) return false
+      enqueue(jid, { text: `A game is already running here. Use ${PREFIX}spell end to stop it first.`, mentions: [], kind: 'misc' })
+      return true
+    }
+    if (busy()) return
+    const unavailable = () => enqueue(jid, { text: `Spelling Bee can't start: I couldn't get the audio clips. Try again later.`, mentions: [], kind: 'misc' })
+    if (!spellWords) return unavailable()
+
+    const before = spellClock()
+    let ok = false
+    spellStarting.add(jid)
+    try {
+      ok = await canPlaySpelling({ words: spellWords, audio: spellAudio, blocked: db?.blockedSpelling?.() ?? [] })
+    } catch (e) {
+      logger?.error({ err: e }, 'spelling: availability check failed')
+    } finally {
+      spellStarting.delete(jid)
+    }
+    if (busy()) return // another game started while we were checking
+    if (!ok) return unavailable()
+    const at = now + (spellClock() - before)
+
+    const session = createSpellingSession({
+      engine: createSpellingBee({ now: at, random: Math.random }),
+      jid, words: spellWords, audio: spellAudio, db, clock: spellClock, logger,
+      sendClip: (audioPath, callbacks) => enqueue(jid, { audioPath, ...callbacks, kind: 'audio' }),
+      emit: (events) => sendEvents(enqueue, jid, events, undefined, spellClock(), db),
+      isCurrent: (s) => games.get(jid) === s,
+      onPlayed: (word) => lastSpelled.set(jid, word),
+      onOver: () => { games.delete(jid); starters.delete(jid); gameTypes.delete(jid) },
+    })
+    games.set(jid, session)
+    starters.set(jid, sender)
+    gameTypes.set(jid, 'spell')
+    gameMeta.set(jid, { type: 'spelling', startedAt: at, pnMap: new Map() })
+    if (senderPn) gameMeta.get(jid).pnMap.set(sender, senderPn)
+    try { db?.recordGameActivity?.(jid, at) } catch (e) { /* store failure must never break gameplay */ }
+    sendEvents(enqueue, jid, session.tick(at), undefined, at, db)
+  }
+
+  // /spell bad: never use the last played word again. The word is only shown
+  // once its turn is over.
+  function blockSpellingWord(jid, now) {
+    const say = (text, mentions = []) => enqueue(jid, { text, mentions, kind: 'misc' })
+    const word = lastSpelled.get(jid)
+    if (!word) return say(`No spelling word has been played here yet.`)
+    db.blockSpelling(word, now)
+    const game = games.get(jid)
+    if (gameTypes.get(jid) === 'spell' && game?.state === 'playing' && game.word === word) {
+      say(`🚫 Word blocked for good. @${toNumber(game.player)} gets a new one.`, [game.player])
+      sendEvents(enqueue, jid, game.replaceWord(), undefined, now, db)
+      return
+    }
+    say(`🚫 Blocked *${word}*. It won't be used again.`)
   }
 
   // No lobby: the first question posts immediately and answering is joining.
@@ -1385,6 +1481,11 @@ export function createRouter({ dict, games, enqueue, logger, getGroupAdmins, db,
         `▸ ${PREFIX}ttt bot`,
         `▸ ${PREFIX}ttt end`,
         ``,
+        `*🐝 SPELLING BEE* _(start: admins only; players type join, then spell the word they hear)_`,
+        `▸ ${PREFIX}spell`,
+        `▸ ${PREFIX}spell end`,
+        `▸ ${PREFIX}spell bad`,
+        ``,
         `*🖼️ LOGO QUIZ* _(start: admins only)_`,
         `▸ ${PREFIX}logo start`,
         `▸ ${PREFIX}logo end`,
@@ -1421,6 +1522,7 @@ export function createRouter({ dict, games, enqueue, logger, getGroupAdmins, db,
         `▸ ${PREFIX}trivia stats [all]`,
         `▸ ${PREFIX}scramble stats [all]`,
         `▸ ${PREFIX}ttt stats [all]`,
+        `▸ ${PREFIX}spell stats [all]`,
         `▸ ${PREFIX}logo stats [all]`,
         `▸ ${PREFIX}flag stats [all]`,
         `▸ ${PREFIX}concentration stats [all]`,
@@ -1720,6 +1822,36 @@ export function createRouter({ dict, games, enqueue, logger, getGroupAdmins, db,
       }
 
       await startScramble(jid, sender, senderPn, args, now, isGroup)
+      return
+    }
+
+    if (cmd === 'spell') {
+      const sub = (args[0] ?? '').toLowerCase()
+
+      if (sub === 'stats') {
+        const all = args[1] === 'all'
+        const board = db.tournamentStats?.(jid, -1, 'spelling', all ? 0 : startOfWeek(now)) ?? []
+        const { text, mentions } = formatTournamentStats(board, all ? 'Spelling Bee' : 'Spelling Bee weekly')
+        enqueue(jid, { text, mentions, kind: 'misc' })
+        return
+      }
+
+      if (!isGroup) {
+        enqueue(jid, { text: `Game commands only work inside a group.`, mentions: [], kind: 'misc' })
+        return
+      }
+
+      if (sub === 'end') {
+        await endGame(jid, sender, senderPn, isGroup, now, 'spell')
+        return
+      }
+
+      if (sub === 'bad') {
+        blockSpellingWord(jid, now)
+        return
+      }
+
+      await startSpell(jid, sender, senderPn, now)
       return
     }
 
