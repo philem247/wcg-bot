@@ -12,6 +12,7 @@ const { openDb } = await import('../store/db.js')
 const { sendEvents, createRouter } = await import('./router.js')
 const { createSpellingAudio } = await import('./spelling-audio.js')
 const { createOutbox } = await import('./outbox.js')
+const { toughPool } = await import('./spelling.js')
 const { filterWords } = await import('../data/build-spelling-words.mjs')
 
 const flush = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)) }
@@ -21,7 +22,7 @@ const A = '111@s.whatsapp.net'
 const B = '222@s.whatsapp.net'
 const WORDS = { easy: ['apple', 'banana', 'cherry', 'damson', 'elder'], medium: ['fennel', 'ginger', 'hazel'], hard: ['jasmine', 'kumquat', 'lychee'] }
 
-function rig({ getClip, cached = () => false } = {}) {
+function rig({ getClip, cached = () => false, words = WORDS, common } = {}) {
   const sent = []
   const games = new Map()
   const db = openDb(':memory:')
@@ -31,7 +32,7 @@ function rig({ getClip, cached = () => false } = {}) {
   const router = createRouter({
     dict: { has: () => true, randomLetter: () => 'a' }, games, enqueue,
     logger: { info() {}, error() {}, warn() {}, debug() {} },
-    getGroupAdmins: async () => [], db, spelling: { words: WORDS, audio, clock: () => clock.t },
+    getGroupAdmins: async () => [], db, spelling: { words, common, audio, clock: () => clock.t },
   })
   const say = async (who, text, t) => {
     clock.t = t
@@ -64,7 +65,8 @@ const tests = {
       p('levelOneNEW', 'apple'), p('levelOneNEW', 'Paris'), p('levelOneNEW', 'ox'), p('levelOneNEW', 'very'),
       p('levelOneNEW', 'their'), p('levelOneNEW', 'ice-cream'), p('levelTwoNEW', 'apple'), p('levelTwoNEW', 'ginger'),
       p('levelThreeNEW', 'lychee'), p('levelOne', 'old'),
-    ]), { easy: ['apple'], medium: ['ginger'], hard: ['lychee'] })
+      p('levelThreeNEW', 'deathin'), p('levelThreeNEW', 'qzxv'), p('levelThreeNEW', 'hijab'),
+    ]), { easy: ['apple'], medium: ['ginger'], hard: ['hijab', 'lychee'] })
   },
 
   async 'audio cache: miss downloads, hit does not, bad responses rejected, cap evicts oldest'() {
@@ -110,7 +112,7 @@ const tests = {
   async 'turn message then clip; clock starts on send; champion title'() {
     const r = rig()
     await lobby(r)
-    assert.match(r.sent.find((m) => m.text?.includes('SPELLING BEE')).text, /Type \*join\* to play/)
+    assert.match(r.sent.find((m) => m.text?.includes('SPELLING BEE')).text, /Type \*join\* \(30s, 2 to 16 players\)/)
     const turnAt = r.sent.findIndex((m) => m.kind === 'turn')
     assert.match(r.sent[turnAt].text, /^🎧 @\d+, your word \(Round 1\)\. Listen, then type the spelling\. 30s\.$/)
     assert.ok(r.sent.findIndex((m) => m.audioPath) > turnAt)
@@ -166,23 +168,78 @@ const tests = {
     assert.ok(player)
   },
 
-  async '/spell bad blocks the live word, hides it and gives a new one'() {
+  async '/spell block on the live word hides it and gives a new one'() {
     const r = rig()
     await lobby(r)
     const game = r.games.get(J)
     const bad = game.word
     const player = game.player
     r.clips()[0].onSent()
-    await r.say(ADM, '/spell bad', 31_000)
+    await r.say(ADM, `/spell block ${bad.toUpperCase()}`, 31_000)
     assert.deepEqual(r.db.blockedSpelling(), [bad])
     assert.ok(!r.sent.some((m) => m.text?.includes(bad)))
     assert.equal(game.player, player)
     assert.notEqual(game.word, bad)
     assert.equal(r.clips().length, 2)
-    await r.say(ADM, '/spell end', 32_000)
+  },
+
+  async '/spell block, unblock and blocked: replies'() {
+    const r = rig()
+    let at = 0 // spaced out to stay under the command rate limit
+    const reply = async (text) => { await r.say(ADM, text, (at += 60_000)); return r.sent.at(-1).text }
+    assert.match(await reply('/spell blocked'), /No spelling words are blocked/)
+    assert.match(await reply('/spell block zzz'), /not in the spelling list/)
+    assert.match(await reply('/spell unblock zzz'), /not in the spelling list/)
+    assert.match(await reply('/spell unblock apple'), /not blocked/)
+    assert.match(await reply('/spell block'), /block <word>/)
+    assert.match(await reply('/spell block apple'), /Blocked \*apple\*/)
+    assert.match(await reply('/spell block apple'), /already blocked/)
+    await reply('/spell block hazel')
+    assert.match(await reply('/spell blocked'), /apple, hazel/)
+    assert.match(await reply('/spell unblock apple'), /Unblocked/)
+    assert.deepEqual(r.db.blockedSpelling(), ['hazel'])
+    r.db.blockSpelling('gone', 1) // old row for a word no longer in the list
+    assert.match(await reply('/spell unblock gone'), /Unblocked/)
     assert.equal(r.games.size, 0)
-    await r.say(ADM, '/spell bad', 70_000)
-    assert.match(r.sent.at(-1).text, new RegExp(bad), 'turn over: word may be shown')
+  },
+
+  async '/spell block commands are refused for group admins and players'() {
+    const r = rig()
+    r.db.addBotAdmin(J, '111', { addedBy: 'x', ts: 0 })
+    let at = 0
+    for (const who of [A, B]) {
+      for (const text of ['/spell block apple', '/spell unblock apple', '/spell blocked']) {
+        await r.say(who, text, (at += 60_000))
+        assert.match(r.sent.at(-1).text, who === A ? /Only the owner/ : /Only admins/)
+      }
+    }
+    assert.deepEqual(r.db.blockedSpelling(), [])
+  },
+
+  'tough pool: long medium/hard words that are not common'() {
+    const words = { easy: ['abcdefghij'], medium: ['shortie', 'everydayword', 'quixotic'], hard: ['chrysalis'] }
+    assert.deepEqual(toughPool(words, new Set(['everydayword'])), [{ word: 'quixotic', level: 'medium' }, { word: 'chrysalis', level: 'hard' }])
+  },
+
+  async 'a tough round draws from the tough pool and says so; prefetch follows'() {
+    const words = { easy: WORDS.easy, medium: ['fennel', 'ginger', 'hazel', 'quixotic', 'zucchini'], hard: ['jasmine'] }
+    const levels = []
+    const real = Math.random
+    Math.random = () => 0 // every round from 2 is tough
+    try {
+      const r = rig({ words, common: new Set(), getClip: async (w, level) => { levels.push([w, level]); return `/clips/${w}.mp3` } })
+      await lobby(r)
+      const game = r.games.get(J)
+      for (let i = 0; i < 3; i++) {
+        r.clips()[i].onSent()
+        await r.say(game.player, game.word, 31_000 + i)
+      }
+      assert.match(r.sent.filter((m) => m.kind === 'turn').at(-1).text, /Round 2 · 🔥 tough round/)
+      for (const c of r.clips().slice(2)) assert.match(c.audioPath, /quixotic|zucchini/)
+      assert.ok(levels.filter(([w]) => w === 'quixotic' || w === 'zucchini').every(([, l]) => l === 'medium'))
+    } finally {
+      Math.random = real
+    }
   },
 
   async 'a clip that arrives after the game ended is ignored'() {
@@ -229,6 +286,8 @@ const tests = {
     assert.equal(db.blockSpelling('apple', 1), true)
     assert.equal(db.blockSpelling('apple', 2), false)
     assert.deepEqual(db.blockedSpelling(), ['apple'])
+    assert.equal(db.unblockSpelling('apple'), true)
+    assert.equal(db.unblockSpelling('apple'), false)
     db.close()
   },
 }

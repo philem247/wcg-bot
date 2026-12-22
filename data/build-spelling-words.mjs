@@ -1,7 +1,7 @@
 // Builds data/spelling-words.json (words only, never audio) from the clip file
 // names in sabrina-aip/spellcheck. Needs `gh`. Run: node data/build-spelling-words.mjs
 import { execFileSync } from 'node:child_process'
-import { writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const FOLDERS = { easy: 'levelOneNEW', medium: 'levelTwoNEW', hard: 'levelThreeNEW' }
@@ -28,11 +28,25 @@ rays raze wrap rap real reel ring wring seam seem sheer shear shoot chute slay s
 swayed symbol cymbal tacks tax team teem tear tier toad towed told tolled vial vile wail whale wade weighed warn worn wet whet wine
 whine boulder bolder mince mints presence presents`
 
-const SKIP = new Set(`${BAD_AUDIO} ${SOUND_ALIKES}`.split(/\s+/))
+// In data/words.txt but not words.
+const JUNK = 'deathin'
+
+// Real words that data/words.txt is missing; anything else not in it is dropped.
+const KEEP = `arborio barbie cidery eggcorn fashionista gotcha hijab pepita selfie shopaholic vlogging webisode
+ancho astaxanthin beatboxing biscotti bizarro bonobo bruschetta capnometer carnitas churros edamame
+eustress fibromyalgia flexitarian foosball freegan geocaching habanero hazmat kleptocrat labradoodle
+macchiato mochi netiquette nubuck olingo parkour phishing planogram poblano sudoku tase terabyte
+udon velociraptor wushu yuzu agnolotti becquerel bhangra bibimbap capoeira caveola coltan
+coulrophobia darmstadtium digerati entomophagy farfalle flehmen foley hominin katsura krewe kufi
+mizuna pappardelle pastitsio schefflera spirulina teppanyaki umami wakame yabbies`.split(/\s+/)
+
+const dictionary = () => new Set([...readFileSync(new URL('./words.txt', import.meta.url), 'utf8').split(/\r?\n/), ...KEEP])
+
+const SKIP = new Set(`${BAD_AUDIO} ${SOUND_ALIKES} ${JUNK}`.split(/\s+/))
 
 // paths: repo file paths -> { easy, medium, hard }. A word stays in the first
 // (easiest) level it appears in. Capitalised names fail the a-z test.
-export function filterWords(paths) {
+export function filterWords(paths, known = dictionary()) {
   const seen = new Set()
   const out = {}
   for (const [level, folder] of Object.entries(FOLDERS)) {
@@ -41,7 +55,7 @@ export function filterWords(paths) {
     for (const path of paths) {
       if (!path.startsWith(prefix) || !path.endsWith('.mp3')) continue
       const word = path.slice(prefix.length, -4)
-      if (!/^[a-z]{3,}$/.test(word) || SKIP.has(word) || seen.has(word)) continue
+      if (!/^[a-z]{3,}$/.test(word) || SKIP.has(word) || !known.has(word) || seen.has(word)) continue
       seen.add(word)
       out[level].push(word)
     }

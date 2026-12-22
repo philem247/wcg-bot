@@ -87,6 +87,28 @@ const tests = {
     assert.deepEqual([ev.type, ev.player, g.word], ['spell_turn', 'a', null])
     assert.notEqual(g.turnId, id)
   },
+  'tough rounds: never round 1, 1 in 3 after, one decision per round'() {
+    for (const [roll, expected] of [[0, true], [0.33, true], [0.34, false], [0.99, false]]) {
+      let calls = 0
+      const g = createSpellingBee({ now: 0, random: () => { calls++; return roll } })
+      g.tick(0)
+      g.join('a')
+      g.join('b')
+      let turn = g.tick(30_000).find((e) => e.type === 'spell_turn')
+      const turns = []
+      for (let i = 0; i < 6; i++) {
+        turns.push(turn)
+        const before = [g.nextLevel, g.nextTough]
+        g.setWord(turn.turnId, 'word')
+        g.clipSent(turn.turnId, 40_000)
+        turn = g.submit(turn.player, 'word', 40_001).find((e) => e.type === 'spell_turn')
+        assert.deepEqual(before, [turn.level, turn.tough], 'prefetch sees the same pool')
+      }
+      assert.deepEqual(turns.map((t) => t.tough), [false, false, expected, expected, expected, expected])
+      assert.equal(calls, 1 + 4, 'one shuffle swap, one roll per round started')
+    }
+  },
+
   'British and American spellings'() {
     assert.ok(isCorrectSpelling('colourful', 'colorful'))
     assert.ok(isCorrectSpelling('center', 'centre'))

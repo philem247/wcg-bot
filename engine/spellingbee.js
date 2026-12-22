@@ -10,6 +10,7 @@ export const TURN_MS = 30_000
 export const MAX_ENTRANTS = 16
 export const MAX_STALL_ROUNDS = 10
 export const LEVELS = ['easy', 'medium', 'hard']
+export const TOUGH_CHANCE = 1 / 3
 
 // British/American stems, swapped either way inside the target word.
 const VARIANTS = [
@@ -41,6 +42,8 @@ export function createSpellingBee({ now = 0, random = Math.random, registrationM
   let opened = false
   let alive = []
   let round = 0
+  let tough = false           // this round draws from the tough pool
+  let nextTough = false       // decided a round early, so the caller can prefetch
   let queue = []              // players still to go this round
   let missed = []             // missed this round
   let player = null
@@ -55,7 +58,7 @@ export function createSpellingBee({ now = 0, random = Math.random, registrationM
     turnId++
     word = null
     deadline = null
-    return [{ type: 'spell_turn', player, round, level: levelOf(round), alive: alive.length, turnId, ...extra }]
+    return [{ type: 'spell_turn', player, round, level: levelOf(round), tough, alive: alive.length, turnId, ...extra }]
   }
 
   function nextTurn() {
@@ -65,6 +68,8 @@ export function createSpellingBee({ now = 0, random = Math.random, registrationM
 
   function startRound() {
     round++
+    tough = nextTough         // round 1 is never tough
+    nextTough = random() < TOUGH_CHANCE
     queue = [...alive]
     missed = []
     return nextTurn()
@@ -99,8 +104,10 @@ export function createSpellingBee({ now = 0, random = Math.random, registrationM
     get turnId() { return turnId },
     get player() { return player },
     get word() { return word },
+    get tough() { return tough },
     // Level the NEXT turn will most likely need, for prefetching.
     get nextLevel() { return levelOf(queue.length ? round : round + 1) },
+    get nextTough() { return queue.length ? tough : nextTough },
 
     tick(at) {
       if (state === 'registering') {

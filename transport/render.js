@@ -233,20 +233,10 @@ export function render(event) {
 
     case 'spell_registration_open':
       return {
-        text: `🐝 *SPELLING BEE* 🐝
+        text: `🐝 *SPELLING BEE*
+Type *join* (30s, 2 to 16 players).
 
-Type *join* to play (30 seconds, 2 to 16 players).
-
-*How it works*
-• On your turn I tag you and send an audio clip with a word and its meaning
-• Type the word, spelled correctly
-• You get *one try* and 30 seconds. Your first one-word message is your answer
-• Wrong spelling or no answer and you're out
-• If everyone misses in a round, everyone stays
-• Words get harder as the game goes on
-• Last speller standing wins 🏆
-
-Only type when it's your turn. Turn off autocorrect for a fair game 😉`,
+On your turn, listen and spell the word. One try, 30s. Your first one-word message counts. Miss and you're out. Last speller wins 🏆`,
         mentions: [],
       }
 
@@ -260,7 +250,7 @@ Only type when it's your turn. Turn off autocorrect for a fair game 😉`,
       return { text: `🐝 ${event.players.length} spellers. Let's begin!`, mentions: [] }
 
     case 'spell_turn':
-      return { text: `🎧 ${mention(event.player)}, your word (Round ${event.round}). Listen, then type the spelling. 30s.`, mentions: [event.player] }
+      return { text: `🎧 ${mention(event.player)}, your word (Round ${event.round}${event.tough ? ' · 🔥 tough round' : ''}). Listen, then type the spelling. 30s.`, mentions: [event.player] }
 
     case 'spell_correct':
       return { text: `✅ ${mention(event.player)} spelled *${event.word}* correctly.`, mentions: [event.player] }
@@ -291,9 +281,10 @@ Only type when it's your turn. Turn off autocorrect for a fair game 😉`,
     case 'ttt_t_registration_open':
       return {
         text: `❌⭕ *TICTACTOE TOURNAMENT*
-━━━━━━━━━━━━━━━━
-Type *join* to enter (max 16) — registration closes in ${event.seconds}s.
-On your turn, send 1-9.`,
+Type *join* (${event.seconds}s, up to 16 players).
+On your turn, send 1-9. 45s per move.
+
+🤝 Draw? A trivia question breaks the tie: first correct answer wins, a wrong answer loses.`,
         mentions: [],
       }
 
@@ -350,6 +341,7 @@ ${mention(event.player)} takes it all after ${event.rounds} round${event.rounds 
         mentions.push(event.mover)
         lines.push(`Your move, ${mention(event.mover)} (${sym}) - send 1-9`)
       }
+      if (event.type === 'ttt_start' && event.vsBot) lines.push('🤝 Draw? Answer a trivia question to win.')
       return { text: lines.join('\n'), mentions }
     }
 

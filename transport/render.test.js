@@ -520,7 +520,14 @@ const tests = [
     name: 'ttt tournament render: registration, joined, full, bracket with byes, match start, advance, champion',
     fn: () => {
       const reg = render({ type: 'ttt_t_registration_open', seconds: 30, deadline: 1 })
-      assert.match(reg.text, /\*join\*.*30s/s)
+      assert.match(reg.text, /\*join\* \(30s, up to 16 players\)/)
+      assert.match(reg.text, /45s per move\.\n\n🤝 Draw\? A trivia question breaks the tie/)
+      const board = { cells: Array(9).fill(null), mover: P1, mark: 'x' }
+      assert.match(render({ type: 'ttt_start', ...board, players: { x: P1, o: 'bot' }, vsBot: true }).text, /Draw\? Answer a trivia question to win/)
+      assert.doesNotMatch(render({ type: 'ttt_move', ...board, players: { x: P1, o: 'bot' }, vsBot: true }).text, /Draw\?/)
+      assert.doesNotMatch(render({ type: 'ttt_start', ...board, players: { x: P1, o: P2 }, vsBot: false }).text, /Draw\?/)
+      assert.match(render({ type: 'spell_turn', player: P1, round: 2, tough: true }).text, /🔥 tough round/)
+      assert.equal(render({ type: 'spell_registration_open' }).text, "🐝 *SPELLING BEE*\nType *join* (30s, 2 to 16 players).\n\nOn your turn, listen and spell the word. One try, 30s. Your first one-word message counts. Miss and you're out. Last speller wins 🏆")
       assert.deepEqual(render({ type: 'ttt_t_joined', player: P1, count: 3 }).mentions, [P1])
       assert.match(render({ type: 'ttt_t_joined', player: P1, count: 3 }).text, /3 joined/)
       assert.match(render({ type: 'ttt_t_full', player: P2 }).text, /full/)

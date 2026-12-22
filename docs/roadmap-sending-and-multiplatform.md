@@ -479,6 +479,25 @@ everything left in the order above.
 
 ---
 
+Follow-up 2026-12-22: `/spell bad` replaced by `/spell block <word>`,
+`/spell unblock <word>` and `/spell blocked` (owner and global admins only).
+From round 2 each round has a 1 in 3 chance of being a tough round (8+ letters,
+not in common.txt). Shorter start message; TicTacToe messages mention the
+trivia tie-break.
+
+---
+
+## 6. Later: own spelling audio (noted 2026-12-22, on hold)
+
+Suggestion: play just the word three times, no meaning. Clips would drop from
+about 13 s to about 4 s. Audio would be generated offline with Piper (free) for
+the whole word list and hosted in a separate repo, which also removes the
+unlicensed source. Before that: filter sound-alikes with a pronunciation
+dictionary (no meaning to tell them apart), check the voice licence, and have
+the owner listen to 10 samples including hard words. Not started.
+
+---
+
 ## Not now
 
 - Multiple WhatsApp numbers (a session pool, group-to-number mapping, separate

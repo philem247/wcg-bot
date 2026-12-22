@@ -215,6 +215,9 @@ export function openDb(path = process.env.DB_PATH ?? 'wcg.db') {
   const stmtBlockSpelling = db.prepare(
     'INSERT OR IGNORE INTO spelling_blocked (word, ts) VALUES (?, ?)'
   )
+  const stmtUnblockSpelling = db.prepare(
+    'DELETE FROM spelling_blocked WHERE word = ?'
+  )
   const stmtBlockedSpelling = db.prepare(
     'SELECT word FROM spelling_blocked'
   )
@@ -519,9 +522,13 @@ export function openDb(path = process.env.DB_PATH ?? 'wcg.db') {
       return result.changes > 0
     },
 
-    // Spelling bee words with a bad clip (/spell bad); global to the bot.
+    // Spelling bee words with a bad clip (/spell block); global to the bot.
     blockSpelling(word, ts) {
       return stmtBlockSpelling.run(word, ts).changes > 0
+    },
+
+    unblockSpelling(word) {
+      return stmtUnblockSpelling.run(word).changes > 0
     },
 
     blockedSpelling() {

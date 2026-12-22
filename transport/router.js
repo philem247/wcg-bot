@@ -66,6 +66,14 @@ try {
   // Missing or invalid — /spell reports unavailable.
 }
 
+// Everyday words, kept out of the spelling bee's tough rounds.
+let commonWords = new Set()
+try {
+  commonWords = new Set(readFileSync(join('data', 'common.txt'), 'utf8').split(/\r?\n/))
+} catch (e) {
+  // Missing — tough rounds just draw any long medium/hard word.
+}
+
 const MODE_NAMES = new Set(['easy', 'medium', 'hard'])
 
 // Commands a banned player cannot use. Keep every playable mode listed here —
@@ -568,10 +576,10 @@ function formatPending(rows) {
 
 export function createRouter({ dict, games, enqueue, logger, getGroupAdmins, db, bank = null, resolvePn = () => undefined, spelling = {} }) {
   const spellWords = spelling.words ?? spellingWords
+  const spellCommon = spelling.common ?? commonWords
   const spellAudio = spelling.audio ?? createSpellingAudio()
   const spellClock = spelling.clock ?? Date.now
   const spellStarting = new Set() // jids still checking the clips
-  const lastSpelled = new Map() // jid -> last word whose clip was sent, for /spell bad
   const riddleBank = loadRiddleBank()
   const flagBank = loadFlagBank()
   const wordleBank = loadWordleBank()
@@ -845,11 +853,10 @@ export function createRouter({ dict, games, enqueue, logger, getGroupAdmins, db,
 
     const session = createSpellingSession({
       engine: createSpellingBee({ now: at, random: Math.random }),
-      jid, words: spellWords, audio: spellAudio, db, clock: spellClock, logger,
+      jid, words: spellWords, common: spellCommon, audio: spellAudio, db, clock: spellClock, logger,
       sendClip: (audioPath, callbacks) => enqueue(jid, { audioPath, ...callbacks, kind: 'audio' }),
       emit: (events) => sendEvents(enqueue, jid, events, undefined, spellClock(), db),
       isCurrent: (s) => games.get(jid) === s,
-      onPlayed: (word) => lastSpelled.set(jid, word),
       onOver: () => { games.delete(jid); starters.delete(jid); gameTypes.delete(jid) },
     })
     games.set(jid, session)
@@ -861,13 +868,22 @@ export function createRouter({ dict, games, enqueue, logger, getGroupAdmins, db,
     sendEvents(enqueue, jid, session.tick(at), undefined, at, db)
   }
 
-  // /spell bad: never use the last played word again. The word is only shown
-  // once its turn is over.
-  function blockSpellingWord(jid, now) {
+  // /spell block|unblock|blocked: words never used again, in any group. A word
+  // blocked during its own turn is not repeated back.
+  function manageSpellingWords(jid, sender, senderPn, sub, arg, now) {
     const say = (text, mentions = []) => enqueue(jid, { text, mentions, kind: 'misc' })
-    const word = lastSpelled.get(jid)
-    if (!word) return say(`No spelling word has been played here yet.`)
-    db.blockSpelling(word, now)
+    if (!isOwnerOrGlobalAdmin(sender, senderPn)) return say(`Only the owner can block spelling words.`)
+    const blocked = db.blockedSpelling()
+    if (sub === 'blocked') {
+      return say(blocked.length ? `*Blocked spelling words:*\n${blocked.sort().join(', ')}` : `No spelling words are blocked.`)
+    }
+    const word = fold(arg ?? '')
+    if (!word) return say(`Use ${PREFIX}spell ${sub} <word>.`)
+    // Unblock first: a blocked word may since have left the list.
+    if (sub === 'unblock' && db.unblockSpelling(word)) return say(`✅ Unblocked *${word}*.`)
+    if (!Object.values(spellWords ?? {}).some((list) => list.includes(word))) return say(`"${word}" is not in the spelling list.`)
+    if (sub === 'unblock') return say(`*${word}* is not blocked.`)
+    if (!db.blockSpelling(word, now)) return say(`*${word}* is already blocked.`)
     const game = games.get(jid)
     if (gameTypes.get(jid) === 'spell' && game?.state === 'playing' && game.word === word) {
       say(`🚫 Word blocked for good. @${toNumber(game.player)} gets a new one.`, [game.player])
@@ -1481,10 +1497,9 @@ export function createRouter({ dict, games, enqueue, logger, getGroupAdmins, db,
         `▸ ${PREFIX}ttt bot`,
         `▸ ${PREFIX}ttt end`,
         ``,
-        `*🐝 SPELLING BEE* _(start: admins only; players type join, then spell the word they hear)_`,
+        `*🐝 SPELLING BEE* _(start: admins only; players type join, then spell the word they hear; some rounds are 🔥 tough)_`,
         `▸ ${PREFIX}spell`,
         `▸ ${PREFIX}spell end`,
-        `▸ ${PREFIX}spell bad`,
         ``,
         `*🖼️ LOGO QUIZ* _(start: admins only)_`,
         `▸ ${PREFIX}logo start`,
@@ -1549,6 +1564,8 @@ export function createRouter({ dict, games, enqueue, logger, getGroupAdmins, db,
           `*👑 OWNER*`,
           `▸ ${PREFIX}addword <word>|all`,
           `▸ ${PREFIX}delword <word>`,
+          `▸ ${PREFIX}spell block|unblock <word>`,
+          `▸ ${PREFIX}spell blocked`,
           `▸ ${PREFIX}promote @user`,
           `▸ ${PREFIX}demote @user`,
           `▸ ${PREFIX}ban @user`,
@@ -1836,6 +1853,11 @@ export function createRouter({ dict, games, enqueue, logger, getGroupAdmins, db,
         return
       }
 
+      if (sub === 'block' || sub === 'unblock' || sub === 'blocked') {
+        manageSpellingWords(jid, sender, senderPn, sub, args[1], now)
+        return
+      }
+
       if (!isGroup) {
         enqueue(jid, { text: `Game commands only work inside a group.`, mentions: [], kind: 'misc' })
         return
@@ -1843,11 +1865,6 @@ export function createRouter({ dict, games, enqueue, logger, getGroupAdmins, db,
 
       if (sub === 'end') {
         await endGame(jid, sender, senderPn, isGroup, now, 'spell')
-        return
-      }
-
-      if (sub === 'bad') {
-        blockSpellingWord(jid, now)
         return
       }
 
