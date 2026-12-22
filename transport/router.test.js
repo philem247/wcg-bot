@@ -77,6 +77,32 @@ function tttRig(bank = null) {
 
 const tests = [
   {
+    name: '/vacuum: owner only, refused while any game runs',
+    fn: async () => {
+      const replies = []
+      const games = new Map()
+      let runs = 0
+      const router = createRouter({
+        dict: new Set(), games, enqueue: (j, m) => replies.push(m.text), logger: undefined,
+        getGroupAdmins: async () => ['2340001@s.whatsapp.net'],
+        db: { vacuum: () => { runs++; return { before: 2097152, after: 1048576, tables: [{ name: 'wa_keys', bytes: 1048576, rows: 3 }] } } },
+      })
+      const say = (sender) => router.handleMessage({ jid: 'gv@g.us', sender, text: '/vacuum', isGroup: true }, 0)
+      await say('2340001@s.whatsapp.net') // group admin
+      await say('15550000001@s.whatsapp.net') // global admin
+      assert.equal(runs, 0)
+      assert.equal(replies.filter((t) => t.includes('Only the owner')).length, 2)
+      games.set('other@g.us', {})
+      await say(ADM)
+      assert.equal(runs, 0)
+      assert.ok(replies.at(-1).includes('game is running'))
+      games.clear()
+      await say(ADM)
+      assert.equal(runs, 1)
+      assert.ok(replies.at(-1).includes('2.00 MB → 1.00 MB') && replies.at(-1).includes('wa_keys'))
+    },
+  },
+  {
     name: 'sendEvents: enqueues in emission order with the right kind per event',
     fn: async () => {
       const calls = []

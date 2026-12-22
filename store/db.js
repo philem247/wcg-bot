@@ -1,3 +1,4 @@
+import { statSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { fold, isWord } from '../engine/normalize.js'
 
@@ -304,8 +305,33 @@ export function openDb(path = process.env.DB_PATH ?? 'wcg.db') {
     'SELECT last_at FROM game_activity WHERE jid = ?'
   )
 
+  // db file + WAL on disk; 0 for :memory:.
+  const diskBytes = () => [path, `${path}-wal`].reduce((n, f) => n + (statSync(f, { throwIfNoEntry: false })?.size ?? 0), 0)
+
+  // Approximate: summed column byte lengths, ignores index/page overhead.
+  function topTables(limit = 5) {
+    return db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all()
+      .map(({ name }) => {
+        const size = db.prepare(`PRAGMA table_info("${name}")`).all()
+          .map((c) => `IFNULL(LENGTH(CAST("${c.name}" AS BLOB)), 0)`).join(' + ')
+        return { name, ...db.prepare(`SELECT COUNT(*) AS rows, IFNULL(SUM(${size}), 0) AS bytes FROM "${name}"`).get() }
+      })
+      .sort((a, b) => b.bytes - a.bytes)
+      .slice(0, limit)
+  }
+
   return {
     sqlite: db,
+
+    // Blocks the event loop; caller must ensure no game is running. Throws on
+    // SQLITE_BUSY (another process) or if a transaction is open.
+    vacuum() {
+      const before = diskBytes()
+      db.exec('PRAGMA wal_checkpoint(TRUNCATE)')
+      db.exec('VACUUM')
+      db.exec('PRAGMA wal_checkpoint(TRUNCATE)')
+      return { before, after: diskBytes(), tables: topTables() }
+    },
 
     recordGame({ jid, mode, type, startedAt, endedAt, words, results }) {
       return timed('recordGame', () => {

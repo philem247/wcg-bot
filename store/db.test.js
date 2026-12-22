@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict'
+import { rmSync, mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { openDb, startOfWeek } from './db.js'
 
 const tests = [
@@ -792,6 +795,26 @@ const tests = [
       assert.deepEqual(db.tournamentStats('j', -1, 'wordle').map((r) => r.player), ['c'])
       assert.deepEqual(db.tournamentStats('j').length, 0, 'trivia default unaffected')
       db.close()
+    },
+  },
+  {
+    name: 'vacuum shrinks a file with deleted rows; works on :memory:',
+    fn: () => {
+      const dir = mkdtempSync(join(tmpdir(), 'wcg-vac-'))
+      const db = openDb(join(dir, 'v.db'))
+      db.sqlite.exec('CREATE TABLE junk (v TEXT)')
+      db.sqlite.prepare('INSERT INTO junk VALUES (?)').run('x'.repeat(2_000_000))
+      db.recordTournamentWin('j', 'a', 1, 'ttt')
+      assert.equal(db.vacuum().tables[0].name, 'junk')
+      db.sqlite.exec('DELETE FROM junk')
+      const { before, after } = db.vacuum()
+      assert(after < before - 1_000_000, `${before} -> ${after}`)
+      db.close()
+      rmSync(dir, { recursive: true, force: true })
+
+      const mem = openDb(':memory:')
+      assert.equal(mem.vacuum().after, 0)
+      mem.close()
     },
   },
 ]

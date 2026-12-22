@@ -219,6 +219,7 @@ The dictionary is shared by every group, so editing it is owner-only.
 | `/ban @user` | ban a user from trivia in this group |
 | `/unban @user` | lift a trivia ban |
 | `/bans` | list who's trivia-banned here |
+| `/vacuum` | **OWNER only** (not global admins): compact the database, show size before/after and largest tables. Refused while any game is running |
 
 ### Everyone
 

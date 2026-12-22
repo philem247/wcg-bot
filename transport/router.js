@@ -87,7 +87,7 @@ const GAME_COMMANDS = new Set([
 const KNOWN_COMMANDS = new Set([
   ...GAME_COMMANDS,
   'ping', 'help', 'admin', 'stats', 'pending', 'addword', 'delword',
-  'promote', 'demote', 'ban', 'unban', 'bans',
+  'promote', 'demote', 'ban', 'unban', 'bans', 'vacuum',
 ])
 
 // rejected events (engine/game.js) don't carry the required letter/minLength, only
@@ -677,6 +677,11 @@ export function createRouter({ dict, games, enqueue, logger, getGroupAdmins, db,
   function isOwnerOrGlobalAdmin(sender, senderPn) {
     const pn = senderPn ?? resolvePn(sender)
     return isAdmin({ sender: pn, isGroup: false, groupAdmins: [] }) || isAdmin({ sender, isGroup: false, groupAdmins: [] })
+  }
+
+  // OWNER only, global ADMINS excluded. @lid digits never count (see admin.js).
+  function isOwnerOnly(sender, senderPn) {
+    return [senderPn ?? resolvePn(sender), sender].some((j) => j && !j.endsWith('@lid') && toNumber(j) === OWNER)
   }
 
   // A ban covers every mode, not just trivia — the table is still named
@@ -1572,6 +1577,7 @@ export function createRouter({ dict, games, enqueue, logger, getGroupAdmins, db,
           `▸ ${PREFIX}unban @user`,
           `▸ ${PREFIX}bans`,
         )
+        if (isOwnerOnly(sender, senderPn)) lines.push(`▸ ${PREFIX}vacuum`)
       }
 
       lines.push(
@@ -1683,6 +1689,26 @@ export function createRouter({ dict, games, enqueue, logger, getGroupAdmins, db,
       dict.remove(word)
       db.delWord(word)
       enqueue(jid, { text: `Removed "${word}".`, mentions: [], kind: 'misc' })
+      return
+    }
+
+    if (cmd === 'vacuum') {
+      const say = (text) => enqueue(jid, { text, mentions: [], kind: 'misc' })
+      if (!isOwnerOnly(sender, senderPn)) return say(`Only the owner can ${cmd}.`)
+      // Any chat: VACUUM freezes every timer in the process.
+      if (games.size > 0 || spellStarting.size > 0) return say(`A game is running. Try ${PREFIX}vacuum later.`)
+      try {
+        const { before, after, tables } = db.vacuum()
+        const mb = (n) => `${(n / 1048576).toFixed(2)} MB`
+        say([
+          `🧹 Database: ${mb(before)} → ${mb(after)}`,
+          `*Largest tables:*`,
+          ...tables.map((t) => `▸ ${t.name}: ${mb(t.bytes)} (${t.rows} rows)`),
+        ].join('\n'))
+      } catch (e) {
+        logger?.error({ err: e }, 'vacuum failed')
+        say(/busy|locked/i.test(e.message) ? `Database is busy. Try again shortly.` : `Vacuum failed: ${e.message}`)
+      }
       return
     }
 
