@@ -2,11 +2,31 @@ import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
 import { useSqliteAuthState } from '../store/auth.js'
 
-const { shouldForceReconnect, shouldRepairPreKeys, shouldForceFlush, armGraceFallback, withTimeout, wipeAllForReset, shouldIgnoreJid, phoneFormOf, resolvePn, isStaleMessage, STALE_MESSAGE_MS, reconnectDelay, nextReplacedStreak, REPLACED_STABLE_MS, nextFailStreak, failBackoffDelay, describeCloseData } = await import('./wa.js')
+const { shouldForceReconnect, shouldRepairPreKeys, shouldForceFlush, armGraceFallback, withTimeout, wipeAllForReset, shouldIgnoreJid, phoneFormOf, resolvePn, isStaleMessage, STALE_MESSAGE_MS, reconnectDelay, nextReplacedStreak, REPLACED_STABLE_MS, nextFailStreak, failBackoffDelay, describeCloseData, isSelfJoin } = await import('./wa.js')
+const { WAMessageStubType } = await import('baileys')
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 const tests = [
+  {
+    name: 'isSelfJoin: only a fresh group add of the bot itself (phone or lid)',
+    fn: () => {
+      const now = 10_000_000_000
+      const own = ['111:5@s.whatsapp.net', '222:5@lid']
+      const msg = (p, extra = {}) => ({
+        key: { remoteJid: 'g@g.us' }, messageTimestamp: now / 1000,
+        messageStubType: WAMessageStubType.GROUP_PARTICIPANT_ADD,
+        messageStubParameters: [JSON.stringify(p)], ...extra,
+      })
+      assert.equal(isSelfJoin(msg({ id: '222@lid' }), own, now), true)
+      assert.equal(isSelfJoin(msg({ id: '999@lid', phoneNumber: '111@s.whatsapp.net' }), own, now), true)
+      assert.equal(isSelfJoin(msg({ id: '999@lid' }), own, now), false)
+      assert.equal(isSelfJoin(msg({ id: '222@lid' }, { messageTimestamp: now / 1000 - 3600 }), own, now), false)
+      assert.equal(isSelfJoin(msg({ id: '222@lid' }, { messageStubType: WAMessageStubType.GROUP_PARTICIPANT_REMOVE }), own, now), false)
+      assert.equal(isSelfJoin(msg({}, { messageStubType: WAMessageStubType.GROUP_CREATE }), own, now), true)
+      assert.equal(isSelfJoin({ key: { remoteJid: 'g@g.us' }, message: { conversation: 'hi' }, messageTimestamp: now / 1000 }, own, now), false)
+    },
+  },
   {
     name: '440 backoff: consecutive connectionReplaced doubles the wait (capped); other reasons stay at 3s',
     fn: () => {

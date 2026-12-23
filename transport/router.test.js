@@ -35,6 +35,7 @@ writeFileSync(CAREERPATH_FIXTURE, JSON.stringify([
 const { sendEvents, createRouter } = await import('./router.js')
 const { GAP_SECONDS } = await import('../engine/trivia.js')
 const { PREFIX } = await import('../config.js')
+const { RISK_NOTICE } = await import('./render.js')
 
 // Minimal fake bot_admins store backing addBotAdmin/delBotAdmin/botAdmins, shared by the /promote tests.
 function makeBotAdminDb() {
@@ -850,6 +851,7 @@ const tests = [
       assert.ok(text.includes('ADMIN'))
       assert.ok(text.includes('OWNER'))
       assert.ok(text.includes('/promote'))
+      assert.ok(text.endsWith(RISK_NOTICE), 'risk notice closes /help')
       db.close()
     },
   },

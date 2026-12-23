@@ -3,6 +3,9 @@ import { toNumber } from './admin.js'
 import { LOBBY_WINDOW_MS } from '../engine/modes.js'
 import { PREFIX } from '../config.js'
 
+export const RISK_NOTICE = '⚠️ _This bot connects to WhatsApp unofficially, so WhatsApp can restrict or ban its number at any time. Only add it to groups where an admin agrees._'
+export const JOIN_WELCOME = `👋 Thanks for adding me. Send ${PREFIX}help to see the games.\n\n${RISK_NOTICE}`
+
 const mention = (jid) => `@${toNumber(jid)}`
 
 // HH:MM:SS, zero-padded (matches upstream `winner` string, e.g. "00:07:19").

@@ -261,7 +261,9 @@ checked: whether bot-hosting.net's rules allow WhatsApp bots.
 
 ## 3. WhatsApp risk notice
 
-**Status:** not started
+**Status:** built 2026-12-23, uncommitted, tests pass. Added to /help, a new
+bot-added-to-group welcome and the README; no auto-join code exists. The
+welcome is not yet tried live, and no sales page exists yet
 
 Plain text for the owner to review, not legal wording. Place it in:
 

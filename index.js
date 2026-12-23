@@ -1,9 +1,10 @@
 import { resolve } from 'node:path';
 import pino from 'pino';
 import pinoPretty from 'pino-pretty';
-import { connect, send, getGroupAdmins, resolvePn, isConnected, setTrafficProbe, shutdown as waShutdown } from './transport/wa.js';
+import { connect, send, getGroupAdmins, resolvePn, isConnected, setTrafficProbe, setJoinHandler, shutdown as waShutdown } from './transport/wa.js';
 import { createRouter, sendEvents } from './transport/router.js';
 import { createOutbox } from './transport/outbox.js';
+import { JOIN_WELCOME } from './transport/render.js';
 import { acquireLock, releaseLock } from './transport/lock.js';
 import { installQuietSignalNoise } from './transport/quiet.js';
 import { openDb } from './store/db.js';
@@ -83,6 +84,7 @@ setTrafficProbe(() => [...games.values()].some(g => g.state === 'playing' || (g.
 // chat. See transport/outbox.js.
 const outbox = createOutbox({ sendFn: send, logger, isReady: isConnected, perChatGapMs: OUTBOX_PER_CHAT_GAP_MS, globalPerSecond: OUTBOX_GLOBAL_PER_SECOND });
 outbox.start();
+setJoinHandler((jid) => outbox.enqueue(jid, { text: JOIN_WELCOME, mentions: [], kind: 'misc' }));
 
 const router = createRouter({ dict, games, enqueue: outbox.enqueue, logger, getGroupAdmins, db, bank, resolvePn });
 

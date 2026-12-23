@@ -1,6 +1,6 @@
 // Group-only game commands routed to the engine. No transport connection here.
 import { parseCommand } from './commands.js'
-import { render } from './render.js'
+import { render, RISK_NOTICE } from './render.js'
 import { isAdmin, isAdminEither, toNumber } from './admin.js'
 import { createGame } from '../engine/game.js'
 import { createTriviaGame, QUESTION_COUNT, parseAnswer } from '../engine/trivia.js'
@@ -1584,6 +1584,8 @@ export function createRouter({ dict, games, enqueue, logger, getGroupAdmins, db,
         ``,
         `_In game:_ send join, then`,
         `your word — or A–D for trivia`,
+        ``,
+        RISK_NOTICE,
       )
 
       enqueue(jid, { text: lines.join('\n'), mentions: [], kind: 'misc' })

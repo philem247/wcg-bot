@@ -1,4 +1,4 @@
-import { default as makeWASocket, useMultiFileAuthState, DisconnectReason, Browsers, fetchLatestBaileysVersion, fetchLatestWaWebVersion, isJidBroadcast, isJidNewsletter, makeCacheableSignalKeyStore } from 'baileys';
+import { default as makeWASocket, useMultiFileAuthState, DisconnectReason, Browsers, fetchLatestBaileysVersion, fetchLatestWaWebVersion, isJidBroadcast, isJidNewsletter, makeCacheableSignalKeyStore, WAMessageStubType, areJidsSameUser } from 'baileys';
 import pino from 'pino';
 import dns from 'node:dns';
 import { DatabaseSync } from 'node:sqlite';
@@ -494,6 +494,31 @@ export async function phoneFormOf(key, sender, lidMapping = sock?.signalReposito
   return undefined;
 }
 
+// True when this stub message says the bot ITSELF was just added to a group.
+// Read off messages.upsert, not group-participants.update: that event has no
+// timestamp, so an offline backlog replay is indistinguishable from a live add.
+// Freshness is by age, not upsert type: baileys tags every notification 'append'.
+// GROUP_CREATE is what a member of a newly announced group receives.
+export function isSelfJoin(msg, ownIds, now = Date.now()) {
+  if (!msg?.key?.remoteJid?.endsWith('@g.us')) return false;
+  if (!msg.messageTimestamp || isStaleMessage(msg, now)) return false;
+  if (msg.messageStubType === WAMessageStubType.GROUP_CREATE) return !msg.key.fromMe;
+  if (msg.messageStubType !== WAMessageStubType.GROUP_PARTICIPANT_ADD &&
+      msg.messageStubType !== WAMessageStubType.GROUP_PARTICIPANT_INVITE &&
+      msg.messageStubType !== WAMessageStubType.GROUP_PARTICIPANT_ADD_REQUEST_JOIN) return false;
+  return (msg.messageStubParameters ?? []).some((raw) => {
+    let p;
+    try { p = JSON.parse(raw); } catch { p = { id: raw }; }
+    return [p?.id, p?.phoneNumber, p?.lid].some((a) => a && ownIds.some((b) => b && areJidsSameUser(a, b)));
+  });
+}
+
+let onJoinHandler;
+const joinedAt = new Map(); // jid -> ms; one add can arrive as both CREATE and ADD
+export function setJoinHandler(fn) {
+  onJoinHandler = fn;
+}
+
 // ponytail: bounded id cache instead of a real LRU/expiry — we only need to recognize
 // the immediate echo of our own sends, so keeping the most-recent 500 ids is plenty.
 export const SENT_ID_CAP = 500;
@@ -728,6 +753,15 @@ export async function connect(onMessage, appLogger, onConnected, existingDb) {
           `keys=${Object.keys(msg.message ?? {}).join(',') || 'none'}`
         );
         if (shouldSkip(msg.key, sentIds)) { inboundStats.echo++; logger.debug('  skip: own echo'); continue; }
+
+        if (isSelfJoin(msg, [sock.user?.id, sock.user?.lid])) {
+          const group = msg.key.remoteJid;
+          if (Date.now() - (joinedAt.get(group) ?? 0) > STALE_MESSAGE_MS) {
+            joinedAt.set(group, Date.now());
+            onJoinHandler?.(group);
+          }
+          continue;
+        }
 
         let text;
         if (msg.message?.conversation) {

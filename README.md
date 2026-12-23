@@ -2,6 +2,15 @@
 
 A self-hosted WhatsApp bot for group game nights: Word Chain, Trivia, Word Scramble, TicTacToe, Spelling Bee, Logo Quiz, Riddle Quest, Guess the Flag, Concentration, and head-to-head Trivia and Wordle Tournaments, all running out of one Node process against a single group chat's messages. No database server, no native build step — everything lives in one SQLite file.
 
+## WhatsApp risk
+
+This bot connects to WhatsApp through an unofficial connection, so WhatsApp can restrict or ban its number at any time.
+
+- Only run it in groups where an admin added it.
+- Do not make it auto-join groups.
+
+The planned Telegram and Discord versions use those platforms' official bot APIs and do not carry this risk.
+
 ## Requirements
 
 - Node 22+ (uses the builtin `node:sqlite`, so there is no native compile step and no build tools needed on the host)
