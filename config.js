@@ -96,8 +96,10 @@ export const ADMINS = (process.env.ADMINS || '')
     return s;
   });
 
-// Telegram (transport/telegram.js) is off without a token.
-export const TELEGRAM_BOT_TOKEN = envStr('TELEGRAM_BOT_TOKEN', '');
+// Telegram (transport/telegram.js) is off without a token, or with
+// TELEGRAM_ENABLED=false (which keeps the token in place).
+export const TELEGRAM_BOT_TOKEN = envStr('TELEGRAM_ENABLED', 'true').toLowerCase() !== 'false'
+  ? envStr('TELEGRAM_BOT_TOKEN', '') : '';
 export const TELEGRAM_OWNER = envStr('TELEGRAM_OWNER', '');
 export const TELEGRAM_ADMINS = envStr('TELEGRAM_ADMINS', '').split(',').map(s => s.trim()).filter(Boolean);
 for (const id of [TELEGRAM_OWNER, ...TELEGRAM_ADMINS].filter(Boolean)) {
@@ -107,7 +109,7 @@ for (const id of [TELEGRAM_OWNER, ...TELEGRAM_ADMINS].filter(Boolean)) {
 }
 export const WHATSAPP_ENABLED = envStr('WHATSAPP_ENABLED', 'true').toLowerCase() !== 'false';
 if (!WHATSAPP_ENABLED && !TELEGRAM_BOT_TOKEN) {
-  throw new Error('WHATSAPP_ENABLED=false needs TELEGRAM_BOT_TOKEN, otherwise there is nothing to run');
+  throw new Error('WHATSAPP_ENABLED=false needs Telegram enabled with a TELEGRAM_BOT_TOKEN, otherwise there is nothing to run');
 }
 
 if (WHATSAPP_ENABLED && (!PHONE_NUMBER || !/^\d+$/.test(PHONE_NUMBER))) {

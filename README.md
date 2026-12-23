@@ -79,6 +79,7 @@ Environment variables (defined in `.env` and read from `config.js`):
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `WHATSAPP_ENABLED` | `true` | `false` runs Telegram only |
+| `TELEGRAM_ENABLED` | `true` | `false` turns Telegram off without removing the token |
 | `TELEGRAM_BOT_TOKEN` | empty | Telegram bot token; Telegram is off without it |
 | `TELEGRAM_OWNER` | empty | Owner's numeric Telegram user ID |
 | `TELEGRAM_ADMINS` | empty | Comma-separated global admins, numeric Telegram user IDs |
