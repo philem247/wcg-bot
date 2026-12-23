@@ -220,7 +220,7 @@ seconds and can starve other chats. The fix has three parts:
 
 **Status:** B1 built and confirmed working on Telegram
 2026-12-23 (owner tested on their PC). B2 built (Logo Quiz, Guess the Flag,
-Spelling Bee, photos, voice messages, reactions, backticks), not yet tried live.
+Spelling Bee, photos, voice messages, reactions, backticks), confirmed working 2026-12-23. Not yet deployed to the server.
 
 Decided: commands and game starts are **admins only**, as on WhatsApp. Built in
 **two parts**, each tested before the next.
