@@ -35,7 +35,7 @@ export function createTelegramPlatform({ api, db, logger, ownerId = TELEGRAM_OWN
     ownerId,
     globalAdminIds: adminIds,
     riskNotice: undefined,
-    unsupported: new Set(['logo', 'flag', 'spell']), // images and audio: stage B2
+    unsupported: new Set(),
     userArg: '(reply to them)',
     // Extra /help lines for the owner and global admins (handled in telegram.js).
     ownerHelp: [

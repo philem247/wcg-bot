@@ -1,11 +1,14 @@
 // Telegram transport: sending, access control (groups need approval) and long polling.
-import { Bot } from 'grammy'
+import { Bot, InputFile } from 'grammy'
 import { parseCommand } from './commands.js'
 import { createOutbox } from './outbox.js'
 import { createTelegramPlatform, ANONYMOUS_NAME } from './platform-tg.js'
 import { PREFIX } from '../config.js'
 
 const MAX_CHARS = 4096
+const MAX_CAPTION = 1024
+// Telegram only allows a fixed set of reaction emoji, and a tick is not one.
+const REACTIONS = { '✅': '👍' }
 const STALE_MS = 2 * 60 * 1000
 const DAY_MS = 24 * 60 * 60 * 1000
 const REMIND_BEFORE_MS = 3 * DAY_MS
@@ -25,8 +28,19 @@ const BOLD = /(?<![\p{L}\p{N}*])\*(?=[^\s*])([^*\n]*?[^\s*])\*(?![\p{L}\p{N}*])/
 // May wrap a whole <b> pair but never cross one, which Telegram would reject.
 const ITALIC = /(?<![\p{L}\p{N}_])_(?=[^\s_])((?:<b>[^_\n<>]*<\/b>|[^_\n<>])+?)(?<!\s)_(?![\p{L}\p{N}_])/gu
 
+// Telegram rejects <code> inside <b>/<i>, so the text around each `code` span
+// is formatted on its own and no tag ever crosses one.
+const CODE = /`([^`\n]+)`/
+
 export function toHtml(text, mentions = [], nameOf = () => undefined) {
-  let html = escapeHtml(text).replace(BOLD, '<b>$1</b>').replace(ITALIC, '<i>$1</i>')
+  return escapeHtml(text)
+    .split(CODE)
+    .map((part, i) => (i % 2 ? `<code>${part}</code>` : format(part, mentions, nameOf)))
+    .join('')
+}
+
+function format(escaped, mentions, nameOf) {
+  const html = escaped.replace(BOLD, '<b>$1</b>').replace(ITALIC, '<i>$1</i>')
   const ids = [...new Set(mentions.map((m) => String(m).replace(/^tg:/, '')))]
     .filter((id) => /^-?\d+$/.test(id))
     .sort((a, b) => b.length - a.length)
@@ -40,15 +54,15 @@ export function toHtml(text, mentions = [], nameOf = () => undefined) {
 
 // Formats line by line and packs lines up to Telegram's limit, which counts
 // visible characters. Markers never span lines, so no tag is ever cut.
-export function toChunks(text, mentions, nameOf) {
+export function toChunks(text, mentions, nameOf, max = MAX_CHARS) {
   const chunks = []
   let chunk = null
   let size = 0
   for (const line of text.split('\n')) {
-    for (let i = 0; i === 0 || i < line.length; i += MAX_CHARS) {
-      const html = toHtml(line.slice(i, i + MAX_CHARS), mentions, nameOf)
+    for (let i = 0; i === 0 || i < line.length; i += max) {
+      const html = toHtml(line.slice(i, i + max), mentions, nameOf)
       const length = html.replace(/<[^>]+>/g, '').replace(/&\w+;/g, '.').length
-      if (chunk !== null && size + 1 + length <= MAX_CHARS) {
+      if (chunk !== null && size + 1 + length <= max) {
         chunk += `\n${html}`
         size += 1 + length
       } else {
@@ -65,27 +79,48 @@ export function toChunks(text, mentions, nameOf) {
 export function createTelegramSender({ api, db, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
   const nameOf = (id) => db.tgName(id)
 
-  async function call(chatId, html, options) {
+  async function call(method, ...args) {
     try {
-      return await api.sendMessage(chatId, html, options)
+      return await api[method](...args)
     } catch (e) {
       const wait = e?.parameters?.retry_after
       if (e?.error_code !== 429 || !(wait <= MAX_RETRY_AFTER_S)) throw e
       await sleep(wait * 1000)
-      return api.sendMessage(chatId, html, options)
+      return api[method](...args)
     }
   }
 
-  // Reactions are not supported yet (stage B2), so `react` payloads are dropped.
-  return async function send(jid, { text, mentions, quoted, react }) {
-    if (react || !text) return
+  return async function send(jid, { text, mentions, quoted, react, imagePath, audioPath }) {
     const chatId = Number(jid.slice(3))
-    const reply = quoted?.message_id
+    if (react) {
+      const messageId = react.key?.message_id ?? quoted?.message_id
+      if (!messageId) return
+      const emoji = REACTIONS[react.text] ?? react.text
+      // Cosmetic: a failure (reactions off, emoji not allowed) is dropped, not retried.
+      return call('setMessageReaction', chatId, messageId, emoji ? [{ type: 'emoji', emoji }] : []).catch(() => {})
+    }
+    if (!text && !imagePath && !audioPath) return
+    let reply = quoted?.message_id
       ? { reply_parameters: { message_id: quoted.message_id, allow_sending_without_reply: true } }
       : {}
     try {
-      for (const [i, html] of toChunks(text, mentions, nameOf).entries()) {
-        await call(chatId, html, { parse_mode: 'HTML', ...(i === 0 ? reply : {}) })
+      const chunks = text ? toChunks(text, mentions, nameOf, imagePath ? MAX_CAPTION : MAX_CHARS) : []
+      // Upload names are fixed: the source file is named after the answer.
+      if (audioPath) {
+        // A voice note, not audio: that would show the title tags and file name.
+        await call('sendVoice', chatId, new InputFile(audioPath, 'clip.mp3'), reply)
+        reply = {}
+      }
+      if (imagePath) {
+        const caption = chunks.shift()
+        await call('sendPhoto', chatId, new InputFile(imagePath, 'image.jpg'), {
+          ...(caption ? { caption, parse_mode: 'HTML' } : {}), ...reply,
+        })
+        reply = {}
+      }
+      for (const html of chunks) {
+        await call('sendMessage', chatId, html, { parse_mode: 'HTML', ...reply })
+        reply = {}
       }
     } catch (e) {
       // Never rethrow grammY's error: a network error carries the URL, which holds the token.
@@ -101,6 +136,9 @@ const MENU = [
   ['wrg', 'word chain, random letters'],
   ['trivia', 'trivia quiz'],
   ['scramble', 'word scramble'],
+  ['spell', 'spelling bee'],
+  ['logo', 'logo quiz'],
+  ['flag', 'guess the flag'],
   ['ttt', 'TicTacToe'],
   ['concentration', 'name things in a category'],
   ['riddle', 'riddle quest'],

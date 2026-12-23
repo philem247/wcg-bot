@@ -219,9 +219,8 @@ seconds and can starve other chats. The fix has three parts:
 ### Stage B: Telegram
 
 **Status:** B1 built and confirmed working on Telegram
-2026-12-23 (owner tested on their PC). B2 not started. Left to fix in B2: a group upgraded to a supergroup
-keeps its approval but loses scores, bot admins and bans; Scramble backticks
-show literally.
+2026-12-23 (owner tested on their PC). B2 built (Logo Quiz, Guess the Flag,
+Spelling Bee, photos, voice messages, reactions, backticks), not yet tried live.
 
 Decided: commands and game starts are **admins only**, as on WhatsApp. Built in
 **two parts**, each tested before the next.

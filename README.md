@@ -68,7 +68,7 @@ Groups need approval. A group the owner or a global admin adds the bot to is app
 | `/unapprove <id>` | remove the approval, drop any running game, say goodbye and leave |
 | `/groups` | list approved groups and expiry dates |
 
-Game starts and commands are for admins, as on WhatsApp. `/promote`, `/demote`, `/ban` and `/unban` work by replying to the person's message. Logo Quiz, Guess the Flag and Spelling Bee are not on Telegram yet.
+Game starts and commands are for admins, as on WhatsApp. `/promote`, `/demote`, `/ban` and `/unban` work by replying to the person's message. All the games work on Telegram, including Logo Quiz (photos), Guess the Flag and Spelling Bee (voice messages).
 
 Set `WHATSAPP_ENABLED=false` to run Telegram only.
 

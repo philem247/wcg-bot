@@ -245,7 +245,8 @@ const tests = [
       await setCommandMenus({ api: { setMyCommands: async (commands, options) => r.calls.push(['menu', commands.map((c) => c.command), options.scope.type]) }, ownerId: '1' })
       const [group, owner] = r.of('menu')
       assert.equal(group[1], 'all_chat_administrators')
-      assert.ok(!group[0].some((c) => ['logo', 'flag', 'spell', 'approve', 'groups'].includes(c)))
+      for (const c of ['logo', 'flag', 'spell']) assert.ok(group[0].includes(c), c)
+      assert.ok(!group[0].some((c) => ['approve', 'groups'].includes(c)))
       assert.deepEqual(owner[0].slice(-3), ['approve', 'unapprove', 'groups'])
       await r.dm(OWNER, '/start')
       for (const c of ['approve <id>', 'unapprove <id>', 'groups']) assert.ok(r.sent.at(-1).text.includes(`/${c}`), c)
@@ -270,7 +271,7 @@ const tests = [
     },
   },
   {
-    name: '@botname, ignored senders, anonymous admin, unsupported commands, help',
+    name: '@botname, ignored senders, anonymous admin, help',
     run: async () => {
       const r = rig()
       r.db.approveTgChat(GROUP, null)
@@ -284,14 +285,10 @@ const tests = [
       const anon = { sender_chat: { id: GID }, from: { id: 1087968824, is_bot: true } }
       await r.say(0, '/ping', anon)
       assert.equal(r.sent.at(-1).text, 'pong')
-      for (const cmd of ['logo', 'flag', 'spell']) {
-        await r.say(OWNER, `/${cmd} start`)
-        assert.equal(r.sent.at(-1).text, `/${cmd} is coming soon.`)
-      }
-      assert.equal(r.games.size, 0)
       await r.say(OWNER, '/help')
       const help = r.sent.at(-1).text
-      assert.doesNotMatch(help, /\/(logo|flag|spell)\b|WhatsApp/)
+      assert.doesNotMatch(help, /WhatsApp/)
+      for (const c of ['logo start', 'flag start', 'spell end', 'spell block|unblock']) assert.ok(help.includes(`/${c}`), c)
       assert.match(help, /\/ban \(reply to them\)/)
 
       await r.say(OWNER, '/ban', { reply_to_message: { from: { id: MEMBER, first_name: 'Eve', is_bot: false } } })
@@ -322,7 +319,7 @@ const tests = [
     },
   },
   {
-    name: 'long messages split on newlines; 429 retried once; reply; reactions dropped; errors scrubbed',
+    name: 'long messages split on newlines; 429 retried once; reply; react without a target ignored; errors scrubbed',
     run: async () => {
       const chunks = toChunks(Array(100).fill('*' + 'x'.repeat(98) + '*').join('\n'), [], () => {})
       assert.equal(chunks.length, 3)
@@ -348,6 +345,58 @@ const tests = [
       assert.equal(calls.length, 2)
       fail = new Error('https://api.telegram.org/botSECRET/sendMessage')
       await assert.rejects(send(GROUP, { text: 'hi' }), (e) => !e.message.includes('SECRET'))
+    },
+  },
+  {
+    name: 'photo with caption, overflow follows; voice; neutral file names; 429 and failures',
+    run: async () => {
+      const calls = []
+      let fail
+      const record = (method) => async (...args) => {
+        calls.push([method, ...args])
+        if (fail) { const e = fail; fail = null; throw e }
+      }
+      const api = { sendPhoto: record('sendPhoto'), sendVoice: record('sendVoice'), sendMessage: record('sendMessage') }
+      const send = createTelegramSender({ api, db: openDb(':memory:'), sleep: async () => {} })
+
+      fail = { error_code: 429, parameters: { retry_after: 1 } }
+      await send(GROUP, { text: '*hi*', imagePath: 'data/logos/Apple.jpg' })
+      assert.deepEqual(calls.map((c) => c[0]), ['sendPhoto', 'sendPhoto'])
+      assert.equal(calls[1][2].filename, 'image.jpg')
+      assert.deepEqual(calls[1][3], { caption: '<b>hi</b>', parse_mode: 'HTML' })
+
+      calls.length = 0
+      await send(GROUP, { text: `${'a'.repeat(1000)}\n${'b'.repeat(100)}`, imagePath: 'x.jpg', quoted: { message_id: 7 } })
+      assert.deepEqual(calls.map((c) => c[0]), ['sendPhoto', 'sendMessage'])
+      assert.equal(calls[0][3].caption, 'a'.repeat(1000))
+      assert.equal(calls[0][3].reply_parameters.message_id, 7)
+      assert.equal(calls[1][2], 'b'.repeat(100))
+      assert.equal(calls[1][3].reply_parameters, undefined)
+
+      calls.length = 0
+      await send(GROUP, { audioPath: 'data/spelling-cache/secretword.mp3' })
+      assert.deepEqual(calls.map((c) => c[0]), ['sendVoice'])
+      assert.equal(calls[0][2].filename, 'clip.mp3')
+      fail = new Error('https://api.telegram.org/botSECRET/sendVoice')
+      await assert.rejects(send(GROUP, { audioPath: 'x.mp3' }), (e) => !e.message.includes('SECRET'))
+    },
+  },
+  {
+    name: 'reactions: tick becomes thumbs up, empty clears, failure swallowed',
+    run: async () => {
+      const calls = []
+      const api = { setMessageReaction: async (...args) => { calls.push(args); throw new Error('REACTION_INVALID') } }
+      const send = createTelegramSender({ api, db: openDb(':memory:') })
+      await send(GROUP, { react: { text: '✅', key: { message_id: 7 } } })
+      await send(GROUP, { react: { text: '' }, quoted: { message_id: 8 } })
+      assert.deepEqual(calls, [[GID, 7, [{ type: 'emoji', emoji: '👍' }]], [GID, 8, []]])
+    },
+  },
+  {
+    name: 'backticks become <code>, unformatted inside and never crossing tags',
+    run: async () => {
+      assert.equal(toHtml('*go*: `a_*b*_<` (30s)'), '<b>go</b>: <code>a_*b*_&lt;</code> (30s)')
+      assert.equal(toHtml('*a `x` b* `'), '*a <code>x</code> b* `')
     },
   },
 ]
