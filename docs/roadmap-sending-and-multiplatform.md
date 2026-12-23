@@ -218,8 +218,8 @@ seconds and can starve other chats. The fix has three parts:
 
 ### Stage B: Telegram
 
-**Status:** B1 built 2026-12-23, uncommitted, tests pass, not yet tried on
-Telegram. B2 not started. Left to fix in B2: a group upgraded to a supergroup
+**Status:** B1 built and confirmed working on Telegram
+2026-12-23 (owner tested on their PC). B2 not started. Left to fix in B2: a group upgraded to a supergroup
 keeps its approval but loses scores, bot admins and bans; Scramble backticks
 show literally.
 
@@ -271,7 +271,7 @@ Protecting WhatsApp:
 Owner's setup: `/newbot` in BotFather, privacy mode off with `/setprivacy`, token
 in `.env`, a test group with the bot added.
 
-Follow-up after first live test (2026-12-23), being built:
+Follow-up after first live test (2026-12-23), built and confirmed:
 
 - Owner commands in /help; /approve, /unapprove, /groups in private chat only.
 - Inline buttons for approval. The owner's own additions are approved at once,
