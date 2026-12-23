@@ -51,13 +51,38 @@ Since credentials live in `wcg.db`, there is no `session/` folder to SFTP-upload
 
 Node 22+ is required on the host for the builtin `node:sqlite`.
 
+## Telegram
+
+Optional, and runs beside WhatsApp in the same process. Leaderboards are separate.
+
+1. In Telegram, message [@BotFather](https://t.me/BotFather), send `/newbot` and follow the prompts. Put the token in `TELEGRAM_BOT_TOKEN`.
+2. In BotFather send `/setprivacy`, pick your bot and choose **Disable**, otherwise the bot cannot see answers in groups. Do this before adding it to a group.
+3. Start the bot, open a private chat with it and press **Start**. It replies with your Telegram ID: put it in `TELEGRAM_OWNER` and restart.
+4. Add the bot to a group.
+
+Groups need approval. A group the owner or a global admin adds the bot to is approved at once. Otherwise the bot posts the group ID and messages the owner, and stays silent until approved:
+
+| Command (owner and global admins) | Does |
+|---------|------|
+| `/approve <id> [days]` | approve a group, permanently or for a number of days |
+| `/unapprove <id>` | remove the approval and drop any running game |
+| `/groups` | list approved groups and expiry dates |
+
+Game starts and commands are for admins, as on WhatsApp. `/promote`, `/demote`, `/ban` and `/unban` work by replying to the person's message. Logo Quiz, Guess the Flag and Spelling Bee are not on Telegram yet.
+
+Set `WHATSAPP_ENABLED=false` to run Telegram only.
+
 ## Configuration
 
 Environment variables (defined in `.env` and read from `config.js`):
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `PHONE_NUMBER` | required | Bot's WhatsApp number, digits only, no + |
+| `WHATSAPP_ENABLED` | `true` | `false` runs Telegram only |
+| `TELEGRAM_BOT_TOKEN` | empty | Telegram bot token; Telegram is off without it |
+| `TELEGRAM_OWNER` | empty | Owner's numeric Telegram user ID |
+| `TELEGRAM_ADMINS` | empty | Comma-separated global admins, numeric Telegram user IDs |
+| `PHONE_NUMBER` | required with WhatsApp | Bot's WhatsApp number, digits only, no + |
 | `OWNER` | required | Bot owner's number for full control everywhere |
 | `ADMINS` | empty | Comma-separated global admins (same format) |
 | `PREFIX` | `/` | Command prefix |

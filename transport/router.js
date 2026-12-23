@@ -1,6 +1,6 @@
 // Group-only game commands routed to the engine. No transport connection here.
 import { parseCommand } from './commands.js'
-import { render, RISK_NOTICE } from './render.js'
+import { render } from './render.js'
 import { toNumber } from './admin.js'
 import { createWhatsAppPlatform } from './platform-wa.js'
 import { createGame } from '../engine/game.js'
@@ -23,7 +23,7 @@ import { createWordleTournament } from '../engine/wordleTournament.js'
 import { fold, isWord } from '../engine/normalize.js'
 import { startOfWeek } from '../store/db.js'
 import {
-  PREFIX, OWNER, ADMINS, TRACE_LOG,
+  PREFIX, TRACE_LOG,
   CONCENTRATION_VALIDATOR, CONCENTRATION_VALIDATOR_TOKEN, CONCENTRATION_VALIDATOR_MODEL,
   CONCENTRATION_VALIDATOR_TIMEOUT_MS, CONCENTRATION_VALIDATOR_MAX_CALLS_PER_GAME,
   GEMINI_API_KEY, GEMINI_MODEL, YOUCOM_API_KEY,
@@ -1440,10 +1440,18 @@ export function createRouter({ dict, games, enqueue, logger, getGroupAdmins, db,
       return
     }
 
+    // Commands this platform cannot run yet.
+    if (platform.unsupported?.has(cmd)) {
+      enqueue(jid, { text: `${PREFIX}${cmd} is coming soon.`, mentions: [], kind: 'misc' })
+      return
+    }
+
     if (cmd === 'help') {
       const groupAdmins = await platform.groupAdmins(jid, isGroup)
       const isAdmin = isBotAdminEither(sender, senderPn, isGroup, groupAdmins, jid)
       const isOwner = isOwnerOrGlobalAdmin(sender, senderPn)
+
+      const when = (command, ...items) => (platform.unsupported?.has(command) ? [] : items)
 
       const lines = [
         `🎮 *W·C·G  B·O·T*`,
@@ -1470,18 +1478,24 @@ export function createRouter({ dict, games, enqueue, logger, getGroupAdmins, db,
         `▸ ${PREFIX}ttt bot`,
         `▸ ${PREFIX}ttt end`,
         ``,
-        `*🐝 SPELLING BEE* _(start: admins only; players type join, then spell the word they hear; some rounds are 🔥 tough)_`,
-        `▸ ${PREFIX}spell`,
-        `▸ ${PREFIX}spell end`,
-        ``,
-        `*🖼️ LOGO QUIZ* _(start: admins only)_`,
-        `▸ ${PREFIX}logo start`,
-        `▸ ${PREFIX}logo end`,
-        ``,
-        `*🏳️ GUESS THE FLAG* _(start: admins only)_`,
-        `▸ ${PREFIX}flag start`,
-        `▸ ${PREFIX}flag end`,
-        ``,
+        ...when('spell',
+          `*🐝 SPELLING BEE* _(start: admins only; players type join, then spell the word they hear; some rounds are 🔥 tough)_`,
+          `▸ ${PREFIX}spell`,
+          `▸ ${PREFIX}spell end`,
+          ``,
+        ),
+        ...when('logo',
+          `*🖼️ LOGO QUIZ* _(start: admins only)_`,
+          `▸ ${PREFIX}logo start`,
+          `▸ ${PREFIX}logo end`,
+          ``,
+        ),
+        ...when('flag',
+          `*🏳️ GUESS THE FLAG* _(start: admins only)_`,
+          `▸ ${PREFIX}flag start`,
+          `▸ ${PREFIX}flag end`,
+          ``,
+        ),
         `*🃏 CONCENTRATION* _(start: admins only)_`,
         `▸ ${PREFIX}concentration start`,
         `▸ ${PREFIX}concentration begin`,
@@ -1510,9 +1524,9 @@ export function createRouter({ dict, games, enqueue, logger, getGroupAdmins, db,
         `▸ ${PREFIX}trivia stats [all]`,
         `▸ ${PREFIX}scramble stats [all]`,
         `▸ ${PREFIX}ttt stats [all]`,
-        `▸ ${PREFIX}spell stats [all]`,
-        `▸ ${PREFIX}logo stats [all]`,
-        `▸ ${PREFIX}flag stats [all]`,
+        ...when('spell', `▸ ${PREFIX}spell stats [all]`),
+        ...when('logo', `▸ ${PREFIX}logo stats [all]`),
+        ...when('flag', `▸ ${PREFIX}flag stats [all]`),
         `▸ ${PREFIX}concentration stats [all]`,
         `▸ ${PREFIX}riddle stats [all]`,
         `▸ ${PREFIX}careerpath stats [all]`,
@@ -1537,12 +1551,11 @@ export function createRouter({ dict, games, enqueue, logger, getGroupAdmins, db,
           `*👑 OWNER*`,
           `▸ ${PREFIX}addword <word>|all`,
           `▸ ${PREFIX}delword <word>`,
-          `▸ ${PREFIX}spell block|unblock <word>`,
-          `▸ ${PREFIX}spell blocked`,
-          `▸ ${PREFIX}promote @user`,
-          `▸ ${PREFIX}demote @user`,
-          `▸ ${PREFIX}ban @user`,
-          `▸ ${PREFIX}unban @user`,
+          ...when('spell', `▸ ${PREFIX}spell block|unblock <word>`, `▸ ${PREFIX}spell blocked`),
+          `▸ ${PREFIX}promote ${platform.userArg}`,
+          `▸ ${PREFIX}demote ${platform.userArg}`,
+          `▸ ${PREFIX}ban ${platform.userArg}`,
+          `▸ ${PREFIX}unban ${platform.userArg}`,
           `▸ ${PREFIX}bans`,
         )
         if (isOwnerOnly(sender, senderPn)) lines.push(`▸ ${PREFIX}vacuum`)
@@ -1552,9 +1565,8 @@ export function createRouter({ dict, games, enqueue, logger, getGroupAdmins, db,
         ``,
         `_In game:_ send join, then`,
         `your word — or A–D for trivia`,
-        ``,
-        RISK_NOTICE,
       )
+      if (platform.riskNotice) lines.push(``, platform.riskNotice)
 
       enqueue(jid, { text: lines.join('\n'), mentions: [], kind: 'misc' })
       return
@@ -1563,15 +1575,16 @@ export function createRouter({ dict, games, enqueue, logger, getGroupAdmins, db,
     if (cmd === 'admin') {
       const lines = [`*Admins here:*`]
       const mentions = []
-      if (OWNER) {
-        lines.push(`Owner: @${toNumber(OWNER)}`)
-        mentions.push(platform.mentionId(OWNER))
+      const { ownerId, globalAdminIds } = platform
+      if (ownerId) {
+        lines.push(`Owner: @${toNumber(ownerId)}`)
+        mentions.push(platform.mentionId(ownerId))
       } else {
         lines.push(`Owner: not set`)
       }
-      if (ADMINS.length > 0) {
-        lines.push(`Global: ${ADMINS.map((a) => `@${toNumber(a)}`).join(' ')}`)
-        mentions.push(...ADMINS.map(platform.mentionId))
+      if (globalAdminIds.length > 0) {
+        lines.push(`Global: ${globalAdminIds.map((a) => `@${toNumber(a)}`).join(' ')}`)
+        mentions.push(...globalAdminIds.map(platform.mentionId))
       } else {
         lines.push(`Global: none`)
       }
@@ -2191,7 +2204,7 @@ export function createRouter({ dict, games, enqueue, logger, getGroupAdmins, db,
         const groupAdmins = await platform.groupAdmins(jid, isGroup)
         if (TRACE_LOG) logger?.info(`TRACE: groupAdmins n=${groupAdmins?.length ?? 0}`)
         if (!isBotAdminEither(sender, senderPn, isGroup, groupAdmins, jid) && !isOwnerOrGlobalAdmin(sender, senderPn)) {
-          if (TRACE_LOG) logger?.info(`TRACE: DENY not-admin sender=${sender} pn=${senderPn} owner=${OWNER}`)
+          if (TRACE_LOG) logger?.info(`TRACE: DENY not-admin sender=${sender} pn=${senderPn} owner=${platform.ownerId}`)
           // Only answer for commands this bot has: a group may run other bots,
           // and refusing every "/<anything>" a member types is pure spam.
           if (KNOWN_COMMANDS.has(parsed.cmd)) {

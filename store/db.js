@@ -96,6 +96,12 @@ export function openDb(path = process.env.DB_PATH ?? 'wcg.db') {
     CREATE TABLE IF NOT EXISTS game_activity (
       jid TEXT PRIMARY KEY, last_at INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS tg_names (
+      id TEXT PRIMARY KEY, name TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS tg_chats (
+      jid TEXT PRIMARY KEY, title TEXT, expires_at INTEGER, notified INTEGER NOT NULL DEFAULT 0
+    );
     CREATE INDEX IF NOT EXISTS idx_results_jid_ended ON results(jid, ended_at);
     CREATE INDEX IF NOT EXISTS idx_rejections_jid_word ON rejections(jid, word);
     CREATE INDEX IF NOT EXISTS idx_tournament_wins_jid ON tournament_wins(jid);
@@ -322,6 +328,36 @@ export function openDb(path = process.env.DB_PATH ?? 'wcg.db') {
 
   return {
     sqlite: db,
+
+    // Telegram display names and approved groups (transport/telegram.js).
+    tgName(id) {
+      return db.prepare('SELECT name FROM tg_names WHERE id = ?').get(id)?.name
+    },
+    setTgName(id, name) {
+      db.prepare('INSERT INTO tg_names (id, name) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name').run(id, name)
+    },
+    tgChat(jid) {
+      return db.prepare('SELECT jid, title, expires_at, notified FROM tg_chats WHERE jid = ?').get(jid)
+    },
+    tgChats() {
+      return db.prepare('SELECT jid, title, expires_at, notified FROM tg_chats ORDER BY jid').all()
+    },
+    approveTgChat(jid, expiresAt, title = null) {
+      db.prepare(`INSERT INTO tg_chats (jid, title, expires_at) VALUES (?, ?, ?)
+        ON CONFLICT(jid) DO UPDATE SET expires_at = excluded.expires_at, title = COALESCE(excluded.title, title), notified = 0`).run(jid, title, expiresAt)
+    },
+    setTgChatTitle(jid, title) {
+      db.prepare('UPDATE tg_chats SET title = ? WHERE jid = ?').run(title, jid)
+    },
+    markTgExpiryNotified(jid) {
+      db.prepare('UPDATE tg_chats SET notified = 1 WHERE jid = ?').run(jid)
+    },
+    removeTgChat(jid) {
+      return db.prepare('DELETE FROM tg_chats WHERE jid = ?').run(jid).changes > 0
+    },
+    migrateTgChat(from, to) {
+      db.prepare('UPDATE OR REPLACE tg_chats SET jid = ? WHERE jid = ?').run(to, from)
+    },
 
     // Blocks the event loop; caller must ensure no game is running. Throws on
     // SQLITE_BUSY (another process) or if a transaction is open.

@@ -1,10 +1,17 @@
 // Everything about WhatsApp identity: who is owner/admin, phone numbers, @lid, mentions.
 // Another platform (Telegram) swaps in its own object with these methods.
 import { isAdmin, isAdminEither, toNumber } from './admin.js'
-import { OWNER } from '../config.js'
+import { RISK_NOTICE } from './render.js'
+import { OWNER, ADMINS } from '../config.js'
 
 export function createWhatsAppPlatform({ getGroupAdmins, resolvePn = () => undefined }) {
   return {
+    // Shown by /admin and /help.
+    ownerId: OWNER,
+    globalAdminIds: ADMINS,
+    riskNotice: RISK_NOTICE,
+    userArg: '@user',
+
     // Never query group metadata for a non-group JID: WhatsApp simply never answers,
     // so baileys blocks for its full 60s query timeout before the command can run.
     // Group admins are a group-only concept anyway; [] in a DM is the right answer,

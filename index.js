@@ -4,6 +4,7 @@ import pinoPretty from 'pino-pretty';
 import { connect, send, getGroupAdmins, resolvePn, isConnected, setTrafficProbe, setJoinHandler, shutdown as waShutdown } from './transport/wa.js';
 import { createRouter, sendEvents } from './transport/router.js';
 import { createOutbox } from './transport/outbox.js';
+import { createTelegram } from './transport/telegram.js';
 import { JOIN_WELCOME } from './transport/render.js';
 import { acquireLock, releaseLock } from './transport/lock.js';
 import { installQuietSignalNoise } from './transport/quiet.js';
@@ -12,7 +13,7 @@ import { startLagMonitor } from './lag-monitor.js';
 import { loadDictionary } from './engine/dictionary.js';
 import { loadBank } from './engine/bank.js';
 import { createScheduler } from './engine/tick.js';
-import { PHONE_NUMBER, OWNER, LOG_LEVEL, SESSION_DIR, QUIET_SIGNAL_NOISE, AUTO_RESTART_HOURS, TRACE_LOG, OUTBOX_PER_CHAT_GAP_MS, OUTBOX_GLOBAL_PER_SECOND } from './config.js';
+import { PHONE_NUMBER, OWNER, LOG_LEVEL, SESSION_DIR, QUIET_SIGNAL_NOISE, AUTO_RESTART_HOURS, TRACE_LOG, OUTBOX_PER_CHAT_GAP_MS, OUTBOX_GLOBAL_PER_SECOND, WHATSAPP_ENABLED, TELEGRAM_BOT_TOKEN } from './config.js';
 
 const bootStart = Date.now();
 
@@ -29,7 +30,7 @@ installQuietSignalNoise(logger, { enabled: QUIET_SIGNAL_NOISE });
 // itself stalls (blocked by a long sync call) during a silent freeze.
 startLagMonitor(logger);
 
-logger.info(`Starting WCG bot. Phone: ${PHONE_NUMBER}, Owner: ${OWNER}`);
+logger.info(WHATSAPP_ENABLED ? `Starting WCG bot. Phone: ${PHONE_NUMBER}, Owner: ${OWNER}` : 'Starting WCG bot. WhatsApp is disabled.');
 
 // Must happen before anything touches the network or session/: two live
 // instances advancing the same Signal ratchets corrupt each other's session.
@@ -77,23 +78,32 @@ process.on('uncaughtException', (err) => {
 const games = new Map(); // jid -> game
 // Traffic is expected while a game is actively playing, or a lobby already
 // has a player in it (state==='playing' covers trivia too — it has no lobby).
-setTrafficProbe(() => [...games.values()].some(g => g.state === 'playing' || (g.state === 'lobby' && g.playerCount >= 1)));
+// The watchdog is WhatsApp's: Telegram games say nothing about its socket.
+setTrafficProbe(() => [...games].some(([jid, g]) => !jid.startsWith('tg:') && (g.state === 'playing' || (g.state === 'lobby' && g.playerCount >= 1))));
 
 // send() is direct network I/O; the outbox paces/queues everything in front of it
 // so no single game's sends can blow past WhatsApp's rate limit or starve another
 // chat. See transport/outbox.js.
 const outbox = createOutbox({ sendFn: send, logger, isReady: isConnected, perChatGapMs: OUTBOX_PER_CHAT_GAP_MS, globalPerSecond: OUTBOX_GLOBAL_PER_SECOND });
-outbox.start();
+if (WHATSAPP_ENABLED) outbox.start();
 setJoinHandler((jid) => outbox.enqueue(jid, { text: JOIN_WELCOME, mentions: [], kind: 'misc' }));
 
 const router = createRouter({ dict, games, enqueue: outbox.enqueue, logger, getGroupAdmins, db, bank, resolvePn });
+
+const telegram = TELEGRAM_BOT_TOKEN
+  ? createTelegram({
+      token: TELEGRAM_BOT_TOKEN, db, games, logger,
+      makeRouter: ({ platform, enqueue }) => createRouter({ dict, games, enqueue, logger, db, bank, platform }),
+    })
+  : null;
+const enqueue = (jid, payload) => (jid.startsWith('tg:') ? telegram : outbox).enqueue(jid, payload);
 
 // pump() (engine/tick.js) walks all games synchronously and does not await onEvents.
 // That's fine now: sendEvents just enqueues (synchronous), so it can never block
 // another game's clock regardless.
 function onEvents(jid, events) {
   try {
-    sendEvents(outbox.enqueue, jid, events, undefined, Date.now(), db);
+    sendEvents(enqueue, jid, events, undefined, Date.now(), db);
   } catch (e) {
     logger.error({ err: e }, `Failed sending events for ${jid}`);
   }
@@ -119,6 +129,7 @@ async function shutdown(signal) {
   try {
     scheduler.stop();
     outbox.stop();
+    telegram?.stop();
     waShutdown(); // gracefully close the websocket
   } catch (e) {
     logger.error({ err: e }, 'Error during shutdown');
@@ -221,7 +232,7 @@ function onConnected() {
   t.unref?.();
 }
 
-try {
+if (WHATSAPP_ENABLED) try {
   const { pairingCodeRequested } = await connect(handleMessage, logger, onConnected, db.sqlite);
   // Safe ordering: on a fresh pair connect() resolves right after it prints the
   // pairing code, long before the user finishes pairing and 'open' fires.

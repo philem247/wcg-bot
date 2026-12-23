@@ -218,7 +218,10 @@ seconds and can starve other chats. The fix has three parts:
 
 ### Stage B: Telegram
 
-**Status:** planned 2026-12-23, not started.
+**Status:** B1 built 2026-12-23, uncommitted, tests pass, not yet tried on
+Telegram. B2 not started. Left to fix in B2: a group upgraded to a supergroup
+keeps its approval but loses scores, bot admins and bans; Scramble backticks
+show literally.
 
 Decided: commands and game starts are **admins only**, as on WhatsApp. Built in
 **two parts**, each tested before the next.

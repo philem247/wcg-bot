@@ -96,6 +96,20 @@ export const ADMINS = (process.env.ADMINS || '')
     return s;
   });
 
-if (!PHONE_NUMBER || !/^\d+$/.test(PHONE_NUMBER)) {
+// Telegram (transport/telegram.js) is off without a token.
+export const TELEGRAM_BOT_TOKEN = envStr('TELEGRAM_BOT_TOKEN', '');
+export const TELEGRAM_OWNER = envStr('TELEGRAM_OWNER', '');
+export const TELEGRAM_ADMINS = envStr('TELEGRAM_ADMINS', '').split(',').map(s => s.trim()).filter(Boolean);
+for (const id of [TELEGRAM_OWNER, ...TELEGRAM_ADMINS].filter(Boolean)) {
+  if (!/^\d+$/.test(id)) {
+    throw new Error(`TELEGRAM_OWNER / TELEGRAM_ADMINS must be numeric user ids: "${id}"`);
+  }
+}
+export const WHATSAPP_ENABLED = envStr('WHATSAPP_ENABLED', 'true').toLowerCase() !== 'false';
+if (!WHATSAPP_ENABLED && !TELEGRAM_BOT_TOKEN) {
+  throw new Error('WHATSAPP_ENABLED=false needs TELEGRAM_BOT_TOKEN, otherwise there is nothing to run');
+}
+
+if (WHATSAPP_ENABLED && (!PHONE_NUMBER || !/^\d+$/.test(PHONE_NUMBER))) {
   throw new Error('PHONE_NUMBER env var missing or invalid (digits only, no +)');
 }
