@@ -14,6 +14,9 @@ numbers are deliberately **out of scope for now**.
 
 ## Order
 
+**Priorities as of 2026-12-23:** own spelling audio (section 6) is one of the
+top priorities, paused until the owner says to start.
+
 **Priority change 2026-12-09:** build TicTacToe (item 0) first. Everything
 below it is paused until it ships.
 
@@ -443,6 +446,14 @@ same symptom) once wcg-bot has run a few stable hours; not done yet.
 
 ---
 
+Database size (2026-12-23): the 14 December server copy was 69 MB with about
+66 MB empty pages. An owner-only `/vacuum` command was added (refused while a
+game runs; replies with size before and after and the largest tables). Not yet
+confirmed on the live database, now 100 MB or more; if it does not shrink much,
+read the table sizes in the reply.
+
+---
+
 ## 5. Spelling bee (top priority from 2026-12-22)
 
 **Status:** built 2026-12-22, uncommitted, tests pass, not yet tried on the live bot. Answering stays as built (first one-word message counts), pending player feedback. Clips run about 13 s, so about 17 s of the 30 s turn remain after one listen. Goes ahead of
@@ -487,14 +498,86 @@ trivia tie-break.
 
 ---
 
-## 6. Later: own spelling audio (noted 2026-12-22, on hold)
+## 6. Own spelling audio (PRIORITY, paused 2026-12-23)
 
-Suggestion: play just the word three times, no meaning. Clips would drop from
-about 13 s to about 4 s. Audio would be generated offline with Piper (free) for
-the whole word list and hosted in a separate repo, which also removes the
-unlicensed source. Before that: filter sound-alikes with a pronunciation
-dictionary (no meaning to tell them apart), check the voice licence, and have
-the owner listen to 10 samples including hard words. Not started.
+**Status:** samples made and voice chosen; the owner paused before the full set.
+**This is one of the top priorities** to resume. Do not start until the owner
+says so. The live bot still uses the old clips (section 5) until then.
+
+### Why
+
+- A suggestion to drop the long meanings and only repeat the word. Current clips
+  run about 13 s, leaving about 17 s of the 30 s turn.
+- The current source (`sabrina-aip/spellcheck`) has no licence, is about 1.5 GB,
+  and the owner wants their own audio.
+
+### Decided
+
+- **Voice:** Piper `en_GB-alan-medium` (British male). The owner's words: the best
+  heard so far.
+- **Format:** "Your word is, <word>." then "Meaning: <definition>." then
+  "<Word>." Saying the word twice with the meaning helps spelling and tells
+  sound-alikes apart. Saying it three times with no meaning was tried and
+  sounded odd.
+- **Meanings:** short, plain, written for this game (by sub-agents), never using
+  the word itself. Not the first WordNet sense.
+
+### Licence warning
+
+`en_GB-alan-medium` is **not licensed for commercial use** (Mycroft AI,
+"All Rights Reserved" dataset note in its model card). Fine while the bot is not
+sold. **Before any sale, remake the audio** with a voice that allows it;
+`en_GB-cori-high` is public domain.
+
+### Voices tried
+
+| Voice | Licence | Owner's verdict |
+|---|---|---|
+| `en_GB-alba-medium` | CC BY 4.0 (credit required) | not chosen |
+| `en_GB-cori-high` | public domain | good |
+| cori pitched about 10% lower (`cori-deeper`) | public domain | much better, but a bit rushed and could be more audible |
+| `en_GB-alan-medium` | non-commercial | **chosen** |
+
+For the final Alan clips, also try slightly longer pauses between parts and even
+out the volume (the agent's suggestion, not yet heard by the owner).
+
+### Where things are
+
+- Folder `C:\Users\hp\wcg-spelling-audio` (outside this repo): `venv` with
+  `piper-tts`, `lameenc`, `nltk`; `voices`; `nltk_data` (WordNet).
+- Scripts: `sample.py` (word three times), `meaning_sample.py` (word, meaning,
+  word, with WordNet meanings), `voice_sample.py` (deeper cori and Alan, with
+  hand-written meanings).
+- Samples: `samples\{alba,cori,cori-meaning,cori-deeper,alan-male}`, 10 words
+  each: rhythm, necessary, accommodate, bureaucracy, quadriceps, mellifluous,
+  chrysanthemum, onomatopoeia, unconscionable, disquisition.
+
+### Figures
+
+- Word list: 4,823 words (`data/spelling-words.json`).
+- WordNet has a meaning for 4,420 of them; 403 have none (e.g. gelato, selfie,
+  calzone). Its first sense is often poor (necessary: "anything indispensable";
+  bureaucracy: "nonelective government officials"; chrysanthemum defined with its
+  own name), so meanings are to be written instead.
+- Alan clips with meaning run about 8 s. Full set estimated at 150 to 250 MB
+  (48 kbps MP3; 32 kbps would be smaller).
+
+### Steps to do
+
+1. **Meanings:** sub-agents write one short definition per word, in batches. An
+   automatic check rejects ones that are too long or contain the word. Rare words
+   are checked against a dictionary. This is the step that uses the most Claude
+   allowance.
+2. **Trial batch:** 30 random clips for the owner to listen to before the rest.
+3. **Audio:** generate on the owner's laptop, likely around an hour.
+4. **Hosting:** a new public GitHub repo, separate from the bot's, noting the
+   voice's licence. **Ask the owner before creating it.**
+5. **Bot:** point `transport/spelling-audio.js` at the new repo and clear (or
+   rename) `data/spelling-cache/` so old clips are not reused. Update README
+   and this file. Tough rounds, block list, answering rule and 30 s turn stay.
+
+Since clips carry meanings, sound-alike filtering matters less than in the
+word-only idea, but the existing block list stays.
 
 ---
 
