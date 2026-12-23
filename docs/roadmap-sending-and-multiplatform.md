@@ -202,8 +202,8 @@ seconds and can starve other chats. The fix has three parts:
 
 ### Stage A: adapter split (nothing user-visible changes)
 
-**Status:** built 2026-12-23, uncommitted, tests pass, not yet tried on the live
-bot.
+**Status:** built and confirmed working on the live bot
+2026-12-23.
 
 - `transport/platform-wa.js` holds the WhatsApp identity rules: owner and admin
   checks, `@lid` to phone resolution, tagged users, mention IDs, group admin
@@ -218,13 +218,42 @@ bot.
 
 ### Stage B: Telegram
 
-**Status:** not started
+**Status:** planned 2026-12-23, not started.
 
-- Official bot library (grammY). Needs a bot token from BotFather.
-- Commands, group admin checks, images for the logo and flag quizzes, Telegram
-  Markdown formatting.
-- Telegram bots only see all group messages with privacy mode off, which the
-  plain-text answers (trivia, Wordle) need.
+Decided: commands and game starts are **admins only**, as on WhatsApp. Built in
+**two parts**, each tested before the next.
+
+- **B1:** connect, commands, text games, player names, admin checks.
+- **B2:** images (logo, flag), spelling audio, reactions.
+
+Shape:
+
+- One process, shared games map and database. Telegram starts only when a bot
+  token is set. Library: grammY. Its own outbox with its own pacing.
+- Chat and user IDs stored as `tg:...`, so leaderboards stay separate.
+
+To handle:
+
+- Names: mentions need the player's name, stored so it survives a restart.
+- Formatting: convert `*bold*` and `_italic_` when sending, escaping the rest.
+- Admins: Telegram group admins (including anonymous ones) plus owner and global
+  admins by Telegram user ID.
+- `/promote`, `/demote`, `/ban`, `/unban`: reply to the person's message.
+- Strip the `@botname` suffix from commands.
+- Pacing: about 20 messages a minute per group (check the current Telegram limit).
+- Audio: send spelling clips under a neutral filename, or the word is shown.
+- Reactions: only a fixed emoji set is allowed, so the tick may need changing.
+- Leave the WhatsApp risk notice and WhatsApp welcome out of Telegram.
+
+Protecting WhatsApp:
+
+- A Telegram error must not stop the WhatsApp side.
+- The WhatsApp traffic watchdog must ignore Telegram games.
+- A switch to turn WhatsApp off, so Telegram can be tested locally without a
+  second login on the same session.
+
+Owner's setup: `/newbot` in BotFather, privacy mode off with `/setprivacy`, token
+in `.env`, a test group with the bot added.
 
 ### Stage C: Discord
 
