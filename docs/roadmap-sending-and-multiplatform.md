@@ -245,6 +245,19 @@ To handle:
 - Reactions: only a fixed emoji set is allowed, so the tick may need changing.
 - Leave the WhatsApp risk notice and WhatsApp welcome out of Telegram.
 
+Access control (decided 2026-12-23, Telegram only for now, part of B1):
+
+- Groups need approval. Added by the owner or a global admin: approved
+  automatically. Added by anyone else: the bot posts one line with the group ID
+  and messages the owner. Nothing else works there until approved.
+- `/approve <id> [days]` (no days means permanent), `/unapprove <id>`,
+  `/groups` with expiry dates. When an approval lapses the bot says so once.
+- Direct messages: owner and global admins only. Others get one line on Start,
+  then are ignored.
+- Payment is taken by hand for now. **Before charging:** replace the unlicensed
+  spelling clips and the non-commercial Alan voice, and check Telegram's payment
+  terms (digital services may have to be paid in Telegram Stars).
+
 Protecting WhatsApp:
 
 - A Telegram error must not stop the WhatsApp side.
