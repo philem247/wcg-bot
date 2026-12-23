@@ -60,12 +60,12 @@ Optional, and runs beside WhatsApp in the same process. Leaderboards are separat
 3. Start the bot, open a private chat with it and press **Start**. It replies with your Telegram ID: put it in `TELEGRAM_OWNER` and restart.
 4. Add the bot to a group.
 
-Groups need approval. A group the owner or a global admin adds the bot to is approved at once. Otherwise the bot posts the group ID and messages the owner, and stays silent until approved:
+Groups need approval. A group the owner or a global admin adds the bot to is approved at once, and they get a private message with buttons to limit it to 30 days or remove it. Otherwise the bot posts the group ID, messages the owner with approve and reject buttons, and stays silent until approved. The owner is also reminded 3 days before an approval ends.
 
-| Command (owner and global admins) | Does |
+| Command (owner and global admins, private chat only) | Does |
 |---------|------|
 | `/approve <id> [days]` | approve a group, permanently or for a number of days |
-| `/unapprove <id>` | remove the approval and drop any running game |
+| `/unapprove <id>` | remove the approval, drop any running game, say goodbye and leave |
 | `/groups` | list approved groups and expiry dates |
 
 Game starts and commands are for admins, as on WhatsApp. `/promote`, `/demote`, `/ban` and `/unban` work by replying to the person's message. Logo Quiz, Guess the Flag and Spelling Bee are not on Telegram yet.

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 process.env.PHONE_NUMBER = '1234567890'
 process.env.PREFIX = '/'
 
-const { toHtml, toChunks, createTelegramSender, createTelegramHandlers } = await import('./telegram.js')
+const { toHtml, toChunks, createTelegramSender, createTelegramHandlers, setCommandMenus } = await import('./telegram.js')
 const { createTelegramPlatform } = await import('./platform-tg.js')
 const { createRouter } = await import('./router.js')
 const { openDb } = await import('../store/db.js')
@@ -21,22 +21,44 @@ function rig({ ownerId = String(OWNER) } = {}) {
   const sent = []
   const games = new Map()
   const enqueue = (jid, m) => sent.push({ jid, ...m })
-  const api = { getChatAdministrators: async () => [{ user: { id: 3, first_name: 'Ada', is_bot: false } }] }
+  const calls = [] // [method, ...args] for everything but the admin lookup
+  const state = { member: 'member' }
+  const record = (method) => async (...args) => { calls.push([method, ...args]) }
+  const api = {
+    getChatAdministrators: async () => [{ user: { id: 3, first_name: 'Ada', is_bot: false } }],
+    getChatMember: async () => ({ status: state.member }),
+    sendMessage: record('sendMessage'),
+    leaveChat: record('leaveChat'),
+    answerCallbackQuery: record('answerCallbackQuery'),
+    editMessageText: record('editMessageText'),
+    setMyCommands: record('setMyCommands'),
+  }
   const platform = createTelegramPlatform({ api, db, ownerId, adminIds: ['2'] })
   const router = createRouter({ dict: { has: () => true, randomLetter: () => 'a' }, games, enqueue, db, platform })
   const clock = { now: 1_000_000_000_000 }
-  const handlers = createTelegramHandlers({ router, platform, db, enqueue, games, clock: () => clock.now })
+  const handlers = createTelegramHandlers({ router, platform, api, db, enqueue, games, clock: () => clock.now, defer: (fn) => deferred(fn) })
+  let deferred = (fn) => fn()
+  const hold = () => { const held = []; deferred = (fn) => held.push(fn); return () => held.splice(0).forEach((fn) => fn()) }
+  const tick = () => new Promise((r) => setImmediate(r))
+  let messageId = 0
+  const press = (by, data, message = { chat: { id: by }, message_id: ++messageId, from: { id: 99 } }) =>
+    handlers.onCallbackQuery({ id: 'q', from: { id: by }, data, message })
+  const of = (method) => calls.filter((c) => c[0] === method).map((c) => c.slice(1))
+  const buttons = (call) => call[2].reply_markup.inline_keyboard[0].map((b) => b.text)
   const msg = (from, text, extra = {}) => ({
     chat: { id: GID, type: 'supergroup', title: 'Quiz' }, from: { id: from, first_name: `U${from}`, is_bot: false },
     text, date: clock.now / 1000, message_id: 1, ...extra,
   })
   const say = (from, text, extra) => handlers.onMessage(msg(from, text, extra), 'WcgBot')
   const dm = (from, text) => say(from, text, { chat: { id: from, type: 'private' } })
-  const add = (by, status = 'member', before = 'left') => handlers.onMyChatMember({
-    chat: { id: GID, type: 'supergroup', title: 'Quiz' }, from: { id: by },
-    old_chat_member: { status: before }, new_chat_member: { status },
-  })
-  return { db, sent, games, handlers, clock, say, dm, add }
+  const add = async (by, status = 'member', before = 'left') => {
+    handlers.onMyChatMember({
+      chat: { id: GID, type: 'supergroup', title: 'Quiz' }, from: { id: by },
+      old_chat_member: { status: before }, new_chat_member: { status },
+    })
+    await tick()
+  }
+  return { db, sent, games, handlers, clock, say, dm, add, press, of, buttons, calls, state, hold, tick }
 }
 
 const tests = [
@@ -45,23 +67,30 @@ const tests = [
     run: async () => {
       for (const by of [1, 2]) {
         const r = rig()
-        r.add(by)
+        await r.add(by)
         assert.equal(r.db.tgChat(GROUP).expires_at, null)
         assert.match(r.sent[0].text, /Thanks for adding me/)
+        const dms = r.of('sendMessage')
+        assert.deepEqual(dms.map((c) => c[0]), [...new Set([by, 1])])
+        assert.match(dms[0][1], /Added to Quiz/)
+        assert.deepEqual(r.buttons(dms[0]), ['30 days', 'Forever', 'Remove'])
       }
       const r = rig()
-      r.add(MEMBER)
+      await r.add(MEMBER)
       assert.equal(r.db.tgChat(GROUP), undefined)
-      assert.deepEqual(r.sent.map((m) => m.jid), [GROUP, 'tg:1'])
+      assert.deepEqual(r.sent.map((m) => m.jid), [GROUP])
       assert.match(r.sent[0].text, /needs owner approval, id tg:-100500/)
-      r.add(1, 'administrator', 'member') // a promotion is not an add
+      const [request] = r.of('sendMessage')
+      assert.equal(request[0], 1)
+      assert.deepEqual(r.buttons(request), ['Forever', '30 days', 'Reject'])
+      await r.add(1, 'administrator', 'member') // a promotion is not an add
       assert.equal(r.db.tgChat(GROUP), undefined)
 
       // Unapproved: silent, nothing reaches the router, names not stored.
       await r.say(MEMBER, '/ping')
       await r.say(3, '/wcg start')
       await r.say(3, '/approve tg:-100500') // group admin is not the owner
-      assert.equal(r.sent.length, 2)
+      assert.equal(r.sent.length, 1)
       assert.equal(r.games.size, 0)
       assert.equal(r.db.tgName('3'), undefined)
     },
@@ -78,6 +107,7 @@ const tests = [
       const before = r.sent.length
       await r.say(3, '/approve -100999')
       await r.say(3, '/unapprove -100500')
+      await r.say(3, '/groups')
       await r.dm(MEMBER, '/approve -100999')
       assert.equal(r.sent.length, before)
       assert.equal(r.db.tgChat('tg:-100999'), undefined)
@@ -97,23 +127,128 @@ const tests = [
       assert.match(r.sent.at(-1).text, /expired/)
       assert.equal(r.games.size, 0)
 
-      await r.say(OWNER, '/approve -100500') // in the group itself
+      await r.say(OWNER, '/groups') // in a group: refused, ids not listed
+      assert.equal(r.sent.at(-1).text, 'Use this in a private chat with me.')
+      await r.say(OWNER, '/approve -100500')
+      assert.equal(r.sent.at(-1).text, 'Use this in a private chat with me.')
+      await r.dm(OWNER, '/approve -100500')
       await r.say(3, '/ping')
       assert.equal(r.sent.at(-1).text, 'pong')
       r.games.set(GROUP, {})
       await r.dm(OWNER, '/unapprove -100500')
       assert.equal(r.games.size, 0)
       assert.equal(r.db.tgChat(GROUP), undefined)
+      assert.deepEqual(r.of('leaveChat'), [[GID]])
+      assert.match(r.of('sendMessage').at(-1)[1], /Goodbye/)
     },
   },
   {
-    name: 'supergroup migration keeps the approval',
+    name: 'buttons: non-owner refused; approve, extend, reject, stale and double presses',
     run: async () => {
       const r = rig()
-      r.db.approveTgChat('tg:-5', null)
-      await r.handlers.onMessage({ chat: { id: -5, type: 'group' }, migrate_to_chat_id: GID }, 'WcgBot')
-      assert.equal(r.db.tgChat('tg:-5'), undefined)
-      assert.ok(r.db.tgChat(GROUP))
+      await r.add(MEMBER)
+      for (const data of ['f:-100500', 'm:-100500', 'r:-100500']) await r.press(3, data)
+      assert.equal(r.db.tgChat(GROUP), undefined)
+      assert.equal(r.of('leaveChat').length, 0)
+      assert.equal(r.of('editMessageText').length, 0)
+      assert.equal(r.of('answerCallbackQuery').length, 3)
+
+      const message = { chat: { id: 1 }, message_id: 50, from: { id: 99 } }
+      await r.press(OWNER, 'm:-100500', message)
+      await r.press(OWNER, 'm:-100500', message) // double press
+      assert.equal(r.db.tgChat(GROUP).expires_at, r.clock.now + 30 * DAY)
+      await r.press(2, 'm:-100500') // extends the current expiry
+      assert.equal(r.db.tgChat(GROUP).expires_at, r.clock.now + 60 * DAY)
+      await r.press(OWNER, 'f:-100500')
+      assert.equal(r.db.tgChat(GROUP).expires_at, null)
+      await r.press(OWNER, 'm:-100500') // permanent -> 30 days from now
+      assert.equal(r.db.tgChat(GROUP).expires_at, r.clock.now + 30 * DAY)
+      assert.match(r.of('editMessageText').at(-1)[2], /Approved .*until/)
+
+      r.games.set(GROUP, {})
+      await r.press(OWNER, 'r:-100500')
+      assert.equal(r.db.tgChat(GROUP), undefined)
+      assert.equal(r.games.size, 0)
+      assert.deepEqual(r.of('leaveChat'), [[GID]])
+      r.state.member = 'left'
+      await r.press(OWNER, 'f:-100500') // old button after leaving
+      assert.equal(r.db.tgChat(GROUP), undefined)
+
+      const fresh = rig()
+      await fresh.add(MEMBER)
+      await fresh.press(OWNER, 'r:-100500') // reject with no approval row
+      assert.deepEqual(fresh.of('leaveChat'), [[GID]])
+    },
+  },
+  {
+    name: 'expiry reminder once within 3 days; renewing resets it',
+    run: async () => {
+      const r = rig()
+      r.db.approveTgChat(GROUP, r.clock.now + 10 * DAY, 'Quiz')
+      r.db.approveTgChat('tg:-7', null)
+      await r.handlers.remindExpiring()
+      assert.equal(r.of('sendMessage').length, 0)
+      r.clock.now += 8 * DAY
+      await r.handlers.remindExpiring()
+      await r.handlers.remindExpiring()
+      assert.equal(r.of('sendMessage').length, 1)
+      assert.deepEqual(r.buttons(r.of('sendMessage')[0]), ['+30 days', 'Forever'])
+      await r.press(OWNER, 'm:-100500')
+      assert.equal(r.db.tgChat(GROUP).reminded, 0)
+    },
+  },
+  {
+    name: 'supergroup migration moves every row, twice is harmless, no spurious approval request',
+    run: async () => {
+      const OLD = 'tg:-5'
+      const migrate = async (r) => {
+        await r.handlers.onMessage({ chat: { id: -5, type: 'group' }, migrate_to_chat_id: GID }, 'WcgBot')
+        await r.handlers.onMessage({ chat: { id: GID, type: 'supergroup' }, migrate_from_chat_id: -5 }, 'WcgBot')
+      }
+      // Added event first (held), then the migration.
+      const r = rig()
+      const expiry = r.clock.now + DAY
+      r.db.approveTgChat(OLD, expiry)
+      r.db.addBan(OLD, '5')
+      r.db.addBan(GROUP, '5') // conflicting row at the new id
+      r.db.addBotAdmin(OLD, '6', { addedBy: '1', ts: 1 })
+      r.db.recordTournamentWin(OLD, 'tg:6', 1)
+      r.db.recordGameActivity(OLD, 1)
+      const release = r.hold()
+      await r.add(MEMBER)
+      await migrate(r)
+      release()
+      await r.tick()
+      assert.equal(r.sent.length, 0)
+      assert.equal(r.of('sendMessage').length, 0)
+      assert.equal(r.db.tgChat(OLD), undefined)
+      assert.equal(r.db.tgChat(GROUP).expires_at, expiry)
+      assert.deepEqual(r.db.bans(GROUP), ['5'])
+      assert.deepEqual(r.db.bans(OLD), [])
+      assert.deepEqual(r.db.botAdmins(GROUP), ['6'])
+      assert.equal(r.db.tournamentStats(GROUP).length, 1)
+      assert.equal(r.db.lastGameActivity(GROUP), 1)
+
+      // Migration first: an owner-triggered added event must not make it permanent.
+      const s = rig()
+      s.db.approveTgChat(OLD, expiry)
+      await migrate(s)
+      await s.add(OWNER)
+      assert.equal(s.db.tgChat(GROUP).expires_at, expiry)
+      assert.equal(s.of('sendMessage').length, 0)
+    },
+  },
+  {
+    name: 'command menus; owner /start and /help list the access commands',
+    run: async () => {
+      const r = rig()
+      await setCommandMenus({ api: { setMyCommands: async (commands, options) => r.calls.push(['menu', commands.map((c) => c.command), options.scope.type]) }, ownerId: '1' })
+      const [group, owner] = r.of('menu')
+      assert.equal(group[1], 'all_chat_administrators')
+      assert.ok(!group[0].some((c) => ['logo', 'flag', 'spell', 'approve', 'groups'].includes(c)))
+      assert.deepEqual(owner[0].slice(-3), ['approve', 'unapprove', 'groups'])
+      await r.dm(OWNER, '/start')
+      for (const c of ['approve <id>', 'unapprove <id>', 'groups']) assert.ok(r.sent.at(-1).text.includes(`/${c}`), c)
     },
   },
   {
@@ -129,8 +264,9 @@ const tests = [
       assert.equal(r.sent[0].text, `I run games in groups. Add me to a group.\nYour Telegram ID: ${MEMBER}`)
       await r.dm(2, '/ping')
       assert.equal(r.sent.at(-1).text, 'pong')
-      r.add(MEMBER) // no owner to DM
+      await r.add(MEMBER) // no owner to DM
       assert.equal(r.sent.length, 3)
+      assert.equal(r.of('sendMessage').length, 0)
     },
   },
   {

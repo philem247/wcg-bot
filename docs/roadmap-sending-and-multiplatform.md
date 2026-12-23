@@ -271,6 +271,20 @@ Protecting WhatsApp:
 Owner's setup: `/newbot` in BotFather, privacy mode off with `/setprivacy`, token
 in `.env`, a test group with the bot added.
 
+Follow-up after first live test (2026-12-23), being built:
+
+- Owner commands in /help; /approve, /unapprove, /groups in private chat only.
+- Inline buttons for approval. The owner's own additions are approved at once,
+  with a message offering 30 days, forever or remove.
+- Unapprove or reject: the bot says goodbye and leaves. On expiry it stays.
+- Command suggestions, reply to the owner's Start, expiry reminder, startup
+  message, keep data when a group becomes a supergroup.
+
+Still to do:
+
+- Bot profile in BotFather: description, about text, picture.
+- Before launch: database backups (subscriptions live there), privacy policy.
+
 ### Stage C: Discord
 
 **Status:** not started

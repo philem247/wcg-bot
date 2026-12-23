@@ -8,6 +8,11 @@ import { PREFIX } from '../config.js'
 const MAX_CHARS = 4096
 const STALE_MS = 2 * 60 * 1000
 const DAY_MS = 24 * 60 * 60 * 1000
+const REMIND_BEFORE_MS = 3 * DAY_MS
+const REMIND_EVERY_MS = 60 * 60 * 1000
+// Lets a supergroup migration message arrive before an "added" event is acted on.
+const ADD_DELAY_MS = 5000
+const GOODBYE = '👋 This group is no longer approved, so I am leaving. Goodbye.'
 // Longer waits would outlast the outbox's 30s send timeout and send twice.
 const MAX_RETRY_AFTER_S = 25
 const WELCOME = `👋 Thanks for adding me. Send ${PREFIX}help to see the games.`
@@ -89,15 +94,86 @@ export function createTelegramSender({ api, db, sleep = (ms) => new Promise((r) 
   }
 }
 
-export function createTelegramHandlers({ router, platform, db, enqueue, games, logger, clock = Date.now }) {
+// Menu shown when typing "/": only commands that work on Telegram.
+const MENU = [
+  ['help', 'all commands'],
+  ['wcg', 'word chain'],
+  ['wrg', 'word chain, random letters'],
+  ['trivia', 'trivia quiz'],
+  ['scramble', 'word scramble'],
+  ['ttt', 'TicTacToe'],
+  ['concentration', 'name things in a category'],
+  ['riddle', 'riddle quest'],
+  ['careerpath', 'guess the footballer'],
+  ['tourney', 'trivia tournament'],
+  ['wordle', 'wordle tournament'],
+  ['stats', 'scores'],
+  ['admin', 'list admins'],
+  ['pending', 'most rejected words'],
+  ['ping', 'check I am online'],
+]
+const OWNER_MENU = [
+  ['approve', 'approve a group'],
+  ['unapprove', 'remove a group and leave it'],
+  ['groups', 'list approved groups'],
+]
+
+export async function setCommandMenus({ api, ownerId, logger }) {
+  const list = (menu) => menu.map(([command, description]) => ({ command, description }))
+  const set = async (commands, scope) => {
+    try {
+      await api.setMyCommands(list(commands), { scope })
+    } catch (e) {
+      logger?.warn(`telegram: could not set the command menu: ${e?.description ?? 'network error'}`)
+    }
+  }
+  if (PREFIX !== '/') return // Telegram menus only send "/" commands
+  await set(MENU, { type: 'all_chat_administrators' })
+  if (ownerId) await set([...MENU, ...OWNER_MENU], { type: 'chat', chat_id: Number(ownerId) })
+}
+
+export function createTelegramHandlers({
+  router, platform, api, db, enqueue, games, logger, clock = Date.now,
+  defer = (fn) => setTimeout(fn, ADD_DELAY_MS).unref(),
+}) {
   const greeted = new Set() // user ids already answered in DM, once per process
+  const pendingAdds = new Map() // jid -> the latest deferred "added" event
+  const migrated = new Set() // new supergroup ids: their "added" event is not a real add
+  const pressed = new Set() // button messages already acted on
 
   const say = (jid, text) => enqueue(jid, { text, mentions: [], kind: 'misc' })
   const approved = (row, now) => !!row && (row.expires_at === null || row.expires_at > now)
   const until = (ts) => (ts === null ? 'no expiry' : `until ${new Date(ts).toISOString().slice(0, 10)}`)
 
-  // /approve, /unapprove, /groups. Owner and global admins only.
-  function accessCommand(jid, { cmd, args }, now) {
+  // Direct API calls (buttons, goodbye) log their failures and carry on.
+  async function attempt(what, fn) {
+    try {
+      await fn()
+      return true
+    } catch (e) {
+      logger?.warn(`telegram: ${what} failed: ${e?.description ?? 'network error'}`)
+      return false
+    }
+  }
+
+  // Buttons: "f:<chat>" forever, "m:<chat>" 30 days, "r:<chat>" remove.
+  const dm = (userId, text, jid, buttons) => attempt(`DM to ${userId}`, () => api.sendMessage(Number(userId), text, {
+    reply_markup: { inline_keyboard: [buttons.map(([label, action]) => ({ text: label, callback_data: `${action}:${jid.slice(3)}` }))] },
+  }))
+
+  // Says goodbye directly: a queued message would go out after leaving.
+  async function removeGroup(jid) {
+    const chatId = Number(jid.slice(3))
+    pendingAdds.delete(jid)
+    games.delete(jid)
+    const removed = db.removeTgChat(jid)
+    await attempt(`goodbye to ${jid}`, () => api.sendMessage(chatId, GOODBYE))
+    const left = await attempt(`leaving ${jid}`, () => api.leaveChat(chatId))
+    return removed || left
+  }
+
+  // /approve, /unapprove, /groups. Owner and global admins, private chat only.
+  async function accessCommand(jid, { cmd, args }, now) {
     if (cmd === 'groups') {
       const rows = db.tgChats()
       return say(jid, rows.length === 0
@@ -111,17 +187,16 @@ export function createTelegramHandlers({ router, platform, db, enqueue, games, l
     }
     const target = `tg:${id}`
     if (cmd === 'unapprove') {
-      const removed = db.removeTgChat(target)
-      games.delete(target)
-      return say(jid, removed ? `Removed ${target}.` : `${target} is not approved.`)
+      return say(jid, (await removeGroup(target)) ? `Removed ${target}.` : `${target} is not approved.`)
     }
     const expiresAt = days === null ? null : now + days * DAY_MS
     db.approveTgChat(target, expiresAt)
     say(jid, `Approved ${target} (${until(expiresAt)}).`)
   }
 
-  // A group upgraded to a supergroup gets a new id: carry the approval over.
   function migrate(from, to) {
+    migrated.add(to)
+    pendingAdds.delete(to)
     games.delete(from)
     db.migrateTgChat(from, to)
   }
@@ -160,10 +235,15 @@ export function createTelegramHandlers({ router, platform, db, enqueue, games, l
         return
       }
 
+      // Pressing Start is how the owner opens the chat: answer with the help text.
+      if (!isGroup && text.split(/\s+/)[0] === '/start') text = `${PREFIX}help`
+
       const parsed = parseCommand(text, PREFIX)
       if (parsed && ['approve', 'unapprove', 'groups'].includes(parsed.cmd)) {
-        if (owner) accessCommand(jid, parsed, now)
-        return
+        // In a group, /groups would show other groups' ids to everyone there.
+        if (!owner) return
+        if (isGroup) return say(jid, 'Use this in a private chat with me.')
+        return accessCommand(jid, parsed, now)
       }
 
       if (isGroup) {
@@ -190,20 +270,91 @@ export function createTelegramHandlers({ router, platform, db, enqueue, games, l
       if (chat.type !== 'group' && chat.type !== 'supergroup') return
       const present = (m) => ['creator', 'administrator', 'member'].includes(m.status) || (m.status === 'restricted' && m.is_member)
       const jid = `tg:${chat.id}`
-      if (!present(after)) return void games.delete(jid)
-      if (present(before)) return // promoted or demoted, not added
-      const now = clock()
-      if (platform.isOwnerOrGlobalAdmin(`tg:${from.id}`)) {
-        db.approveTgChat(jid, null, chat.title)
-        return say(jid, WELCOME)
+      if (!present(after)) {
+        pendingAdds.delete(jid)
+        return void games.delete(jid)
       }
-      if (approved(db.tgChat(jid), now)) return
-      logger?.info(`telegram: added to unapproved group ${jid}`)
-      say(jid, `This group needs owner approval, id ${jid}`)
-      if (platform.ownerId) {
-        say(`tg:${platform.ownerId}`, `Approval needed: ${chat.title ?? 'a group'} (${jid})\n${PREFIX}approve ${jid} [days]`)
+      if (present(before)) return // promoted or demoted, not added
+      const event = {}
+      pendingAdds.set(jid, event)
+      defer(() => {
+        if (pendingAdds.get(jid) !== event) return // left again, or it was a migration
+        pendingAdds.delete(jid)
+        if (!migrated.has(jid)) added(jid, chat, from).catch((e) => logger?.error(`telegram: add to ${jid} failed: ${e?.message}`))
+      })
+    },
+
+    async onCallbackQuery({ id, from, data, message }) {
+      const answer = (text) => attempt('answering a button', () => api.answerCallbackQuery(id, text ? { text } : {}))
+      const match = /^([fmr]):(-\d+)$/.exec(data ?? '')
+      if (!match || !platform.isOwnerOrGlobalAdmin(`tg:${from.id}`)) return void await answer()
+      const [, action, chatId] = match
+      const jid = `tg:${chatId}`
+      const key = message ? `${message.chat.id}:${message.message_id}` : id
+      if (pressed.has(key)) return void await answer('Already done.')
+      pressed.add(key)
+
+      const row = db.tgChat(jid)
+      const name = row?.title ? `${row.title} (${jid})` : jid
+      let outcome
+      if (action === 'r') {
+        await removeGroup(jid)
+        outcome = `Removed ${name}.`
+      } else {
+        // An old button must not approve a group the bot is no longer in.
+        let member
+        try {
+          member = await api.getChatMember(Number(chatId), message.from.id)
+        } catch (e) {
+          if (!e?.error_code) {
+            pressed.delete(key)
+            return void await answer('Could not check that group. Try again.')
+          }
+        }
+        if (!member || member.status === 'left' || member.status === 'kicked') {
+          outcome = `I am no longer in ${name}. Nothing changed.`
+        } else {
+          const now = clock()
+          const expiresAt = action === 'f' ? null : Math.max(now, row?.expires_at ?? now) + 30 * DAY_MS
+          db.approveTgChat(jid, expiresAt)
+          outcome = `Approved ${name} (${until(expiresAt)}).`
+        }
+      }
+      await answer()
+      if (message) {
+        await attempt('editing a button message', () => api.editMessageText(message.chat.id, message.message_id, outcome))
       }
     },
+
+    // DMs the owner once about each approval ending within 3 days.
+    async remindExpiring() {
+      if (!platform.ownerId) return
+      const now = clock()
+      for (const r of db.tgChats()) {
+        if (r.reminded || r.expires_at === null || r.expires_at <= now || r.expires_at > now + REMIND_BEFORE_MS) continue
+        const text = `Approval ends soon: ${r.title ?? 'a group'} (${r.jid}), ${until(r.expires_at)}.`
+        if (await dm(platform.ownerId, text, r.jid, [['+30 days', 'm'], ['Forever', 'f']])) db.markTgReminded(r.jid)
+      }
+    },
+  }
+
+  async function added(jid, chat, from) {
+    const now = clock()
+    if (platform.isOwnerOrGlobalAdmin(`tg:${from.id}`)) {
+      db.approveTgChat(jid, null, chat.title)
+      say(jid, WELCOME)
+      const text = `Added to ${chat.title ?? 'a group'} (${jid}). Approved permanently.`
+      for (const to of new Set([String(from.id), platform.ownerId].filter(Boolean))) {
+        await dm(to, text, jid, [['30 days', 'm'], ['Forever', 'f'], ['Remove', 'r']])
+      }
+      return
+    }
+    if (approved(db.tgChat(jid), now)) return
+    logger?.info(`telegram: added to unapproved group ${jid}`)
+    say(jid, `This group needs owner approval, id ${jid}`)
+    if (platform.ownerId) {
+      await dm(platform.ownerId, `Approval needed: ${chat.title ?? 'a group'} (${jid})`, jid, [['Forever', 'f'], ['30 days', 'm'], ['Reject', 'r']])
+    }
   }
 }
 
@@ -215,18 +366,35 @@ export function createTelegram({ token, db, games, logger, makeRouter }) {
   const outbox = createOutbox({ sendFn: createTelegramSender({ api: bot.api, db }), logger, perChatGapMs: 3000, globalPerSecond: 20 })
   const platform = createTelegramPlatform({ api: bot.api, db, logger })
   const router = makeRouter({ platform, enqueue: outbox.enqueue })
-  const handlers = createTelegramHandlers({ router, platform, db, enqueue: outbox.enqueue, games, logger })
+  const handlers = createTelegramHandlers({ router, platform, api: bot.api, db, enqueue: outbox.enqueue, games, logger })
+  const remind = () => handlers.remindExpiring().catch((e) => logger.error(`telegram: reminder failed: ${safe(e)}`))
 
   bot.on('message', (ctx) => handlers.onMessage(ctx.message, ctx.me.username))
   bot.on('my_chat_member', (ctx) => handlers.onMyChatMember(ctx.myChatMember))
+  bot.on('callback_query:data', (ctx) => handlers.onCallbackQuery(ctx.callbackQuery))
   bot.catch((err) => logger.error(`telegram: update failed: ${safe(err.error)}`))
 
   let stopped = false
   let retry
+  let reminders
+  let announced = false
+  async function onConnected(me) {
+    logger.info(`Telegram connected as @${me.username}`)
+    if (announced) return // polling restarted
+    announced = true
+    reminders = setInterval(remind, REMIND_EVERY_MS)
+    await setCommandMenus({ api: bot.api, ownerId: platform.ownerId, logger })
+    if (platform.ownerId) {
+      await bot.api.sendMessage(Number(platform.ownerId), '✅ Bot is online.')
+        .catch((e) => logger.warn(`telegram: startup DM failed: ${safe(e)}`))
+    }
+    await remind()
+  }
   function poll() {
     bot.start({
-      allowed_updates: ['message', 'my_chat_member'],
-      onStart: (me) => logger.info(`Telegram connected as @${me.username}`),
+      allowed_updates: ['message', 'my_chat_member', 'callback_query'],
+      // Not awaited: polling must not wait for these.
+      onStart: (me) => { onConnected(me).catch((e) => logger.error(`telegram: startup failed: ${safe(e)}`)) },
     }).catch((e) => {
       // 409: another instance is polling (or the last one has not let go yet).
       const again = !stopped && e?.error_code === 409
@@ -242,6 +410,7 @@ export function createTelegram({ token, db, games, logger, makeRouter }) {
     stop() {
       stopped = true
       clearTimeout(retry)
+      clearInterval(reminders)
       outbox.stop()
       bot.stop().catch((e) => logger.warn(`telegram: stop failed: ${safe(e)}`))
     },

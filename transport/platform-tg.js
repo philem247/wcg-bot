@@ -1,5 +1,5 @@
 // Telegram identity: chats are "tg:-100..", users "tg:123". Same methods as platform-wa.js.
-import { TELEGRAM_OWNER, TELEGRAM_ADMINS } from '../config.js'
+import { PREFIX, TELEGRAM_OWNER, TELEGRAM_ADMINS } from '../config.js'
 
 const ADMIN_CACHE_MS = 5 * 60 * 1000
 export const ANONYMOUS_NAME = 'Anonymous admin'
@@ -37,6 +37,12 @@ export function createTelegramPlatform({ api, db, logger, ownerId = TELEGRAM_OWN
     riskNotice: undefined,
     unsupported: new Set(['logo', 'flag', 'spell']), // images and audio: stage B2
     userArg: '(reply to them)',
+    // Extra /help lines for the owner and global admins (handled in telegram.js).
+    ownerHelp: [
+      `▸ ${PREFIX}approve <id> [days] (private chat)`,
+      `▸ ${PREFIX}unapprove <id> (private chat)`,
+      `▸ ${PREFIX}groups (private chat)`,
+    ],
     rememberName,
     rememberUser,
 

@@ -100,7 +100,8 @@ export function openDb(path = process.env.DB_PATH ?? 'wcg.db') {
       id TEXT PRIMARY KEY, name TEXT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS tg_chats (
-      jid TEXT PRIMARY KEY, title TEXT, expires_at INTEGER, notified INTEGER NOT NULL DEFAULT 0
+      jid TEXT PRIMARY KEY, title TEXT, expires_at INTEGER, notified INTEGER NOT NULL DEFAULT 0,
+      reminded INTEGER NOT NULL DEFAULT 0
     );
     CREATE INDEX IF NOT EXISTS idx_results_jid_ended ON results(jid, ended_at);
     CREATE INDEX IF NOT EXISTS idx_rejections_jid_word ON rejections(jid, word);
@@ -124,6 +125,13 @@ export function openDb(path = process.env.DB_PATH ?? 'wcg.db') {
     db.exec("ALTER TABLE tournament_wins ADD COLUMN type TEXT NOT NULL DEFAULT 'trivia'")
   } catch {
     // Column already exists — expected on every run after the first migration.
+  }
+
+  // Migration: expiry reminder flag, for a tg_chats table created before it.
+  try {
+    db.exec('ALTER TABLE tg_chats ADD COLUMN reminded INTEGER NOT NULL DEFAULT 0')
+  } catch {
+    // Column already exists.
   }
 
   // Cleanup: Emoji Puzzle mode was removed. Drop its table if an earlier
@@ -337,14 +345,14 @@ export function openDb(path = process.env.DB_PATH ?? 'wcg.db') {
       db.prepare('INSERT INTO tg_names (id, name) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name').run(id, name)
     },
     tgChat(jid) {
-      return db.prepare('SELECT jid, title, expires_at, notified FROM tg_chats WHERE jid = ?').get(jid)
+      return db.prepare('SELECT jid, title, expires_at, notified, reminded FROM tg_chats WHERE jid = ?').get(jid)
     },
     tgChats() {
-      return db.prepare('SELECT jid, title, expires_at, notified FROM tg_chats ORDER BY jid').all()
+      return db.prepare('SELECT jid, title, expires_at, notified, reminded FROM tg_chats ORDER BY jid').all()
     },
     approveTgChat(jid, expiresAt, title = null) {
       db.prepare(`INSERT INTO tg_chats (jid, title, expires_at) VALUES (?, ?, ?)
-        ON CONFLICT(jid) DO UPDATE SET expires_at = excluded.expires_at, title = COALESCE(excluded.title, title), notified = 0`).run(jid, title, expiresAt)
+        ON CONFLICT(jid) DO UPDATE SET expires_at = excluded.expires_at, title = COALESCE(excluded.title, title), notified = 0, reminded = 0`).run(jid, title, expiresAt)
     },
     setTgChatTitle(jid, title) {
       db.prepare('UPDATE tg_chats SET title = ? WHERE jid = ?').run(title, jid)
@@ -352,11 +360,28 @@ export function openDb(path = process.env.DB_PATH ?? 'wcg.db') {
     markTgExpiryNotified(jid) {
       db.prepare('UPDATE tg_chats SET notified = 1 WHERE jid = ?').run(jid)
     },
+    markTgReminded(jid) {
+      db.prepare('UPDATE tg_chats SET reminded = 1 WHERE jid = ?').run(jid)
+    },
     removeTgChat(jid) {
       return db.prepare('DELETE FROM tg_chats WHERE jid = ?').run(jid).changes > 0
     },
+    // A group upgraded to a supergroup gets a new id: move every per-chat row.
+    // Safe to repeat. The old approval replaces one already at the new id;
+    // elsewhere a row already at the new id wins.
     migrateTgChat(from, to) {
-      db.prepare('UPDATE OR REPLACE tg_chats SET jid = ? WHERE jid = ?').run(to, from)
+      const tables = db.prepare("SELECT m.name FROM sqlite_master m JOIN pragma_table_info(m.name) c ON c.name = 'jid' WHERE m.type = 'table'").all()
+      db.exec('BEGIN')
+      try {
+        for (const { name } of tables) {
+          db.prepare(`UPDATE OR ${name === 'tg_chats' ? 'REPLACE' : 'IGNORE'} "${name}" SET jid = ? WHERE jid = ?`).run(to, from)
+          db.prepare(`DELETE FROM "${name}" WHERE jid = ?`).run(from)
+        }
+        db.exec('COMMIT')
+      } catch (e) {
+        db.exec('ROLLBACK')
+        throw e
+      }
     },
 
     // Blocks the event loop; caller must ensure no game is running. Throws on
