@@ -1,7 +1,8 @@
 // Group-only game commands routed to the engine. No transport connection here.
 import { parseCommand } from './commands.js'
 import { render, RISK_NOTICE } from './render.js'
-import { isAdmin, isAdminEither, toNumber } from './admin.js'
+import { toNumber } from './admin.js'
+import { createWhatsAppPlatform } from './platform-wa.js'
 import { createGame } from '../engine/game.js'
 import { createTriviaGame, QUESTION_COUNT, parseAnswer } from '../engine/trivia.js'
 import { createCareerPathGame, ROUND_COUNT as CAREERPATH_ROUND_COUNT } from '../engine/careerpath.js'
@@ -574,7 +575,7 @@ function formatPending(rows) {
   return { text: `📝 Most-rejected words here:\n${rows.map((r) => `${r.word} x${r.count}`).join('\n')}`, mentions: [] }
 }
 
-export function createRouter({ dict, games, enqueue, logger, getGroupAdmins, db, bank = null, resolvePn = () => undefined, spelling = {} }) {
+export function createRouter({ dict, games, enqueue, logger, getGroupAdmins, db, bank = null, resolvePn = () => undefined, spelling = {}, platform = createWhatsAppPlatform({ getGroupAdmins, resolvePn }) }) {
   const spellWords = spelling.words ?? spellingWords
   const spellCommon = spelling.common ?? commonWords
   const spellAudio = spelling.audio ?? createSpellingAudio()
@@ -649,48 +650,22 @@ export function createRouter({ dict, games, enqueue, logger, getGroupAdmins, db,
     return hit.count > CMD_MAX
   }
 
-  // Group admins are a group-only concept. Calling getGroupAdmins on a DM jid
-  // never gets a reply and baileys blocks for its full 60s query timeout.
-  // Never query group metadata for a non-group JID: WhatsApp simply never answers,
-  // so baileys blocks for its full 60s query timeout before the command can run.
-  // Group admins are a group-only concept anyway; [] in a DM is the right answer,
-  // and the OWNER/ADMINS/bot-admin checks still apply.
-  async function groupAdminsFor(jid, isGroup) {
-    return isGroup ? await getGroupAdmins(jid) : []
-  }
-
-  // Admin check used by every existing admin-gated command: also accepts
-  // db-stored bot admins (per-group, /promote'd), and resolves a @lid sender's
-  // phone-form JID via resolvePn when senderPn wasn't already supplied.
+  // Admin check used by every existing admin-gated command: platform admins plus
+  // db-stored bot admins (per-group, /promote'd).
   function isBotAdminEither(sender, senderPn, isGroup, groupAdmins, gJid) {
-    return isAdminEither({
-      sender,
-      senderPn: senderPn ?? resolvePn(sender),
-      isGroup,
-      groupAdmins,
-      extraAdmins: db.botAdmins?.(gJid) ?? [],
-    })
+    return platform.isBotAdmin({ sender, senderPn, isGroup, groupAdmins, extraAdmins: db.botAdmins?.(gJid) ?? [] })
   }
 
   // /promote and /demote are gated to OWNER/ADMINS only — group admins and
   // db-stored bot admins must not be able to mint new bot admins.
-  function isOwnerOrGlobalAdmin(sender, senderPn) {
-    const pn = senderPn ?? resolvePn(sender)
-    return isAdmin({ sender: pn, isGroup: false, groupAdmins: [] }) || isAdmin({ sender, isGroup: false, groupAdmins: [] })
-  }
-
-  // OWNER only, global ADMINS excluded. @lid digits never count (see admin.js).
-  function isOwnerOnly(sender, senderPn) {
-    return [senderPn ?? resolvePn(sender), sender].some((j) => j && !j.endsWith('@lid') && toNumber(j) === OWNER)
-  }
+  const { isOwnerOrGlobalAdmin, isOwnerOnly } = platform
 
   // A ban covers every mode, not just trivia — the table is still named
   // trivia_bans for backwards compatibility with existing rows.
   //
-  // Bans are stored as bare phone numbers; sender may arrive as an @lid JID,
-  // so resolve to phone-form the same way isBotAdminEither does.
+  // Bans are stored as bare phone numbers.
   function isBanned(jid, sender, senderPn) {
-    const num = toNumber(senderPn ?? resolvePn(sender))
+    const num = platform.phoneNumber(sender, senderPn)
     return (db.bans?.(jid) ?? []).includes(num)
   }
 
@@ -703,22 +678,15 @@ export function createRouter({ dict, games, enqueue, logger, getGroupAdmins, db,
   // hole appeared in the first place.
   async function mayStartGame(jid, sender, senderPn, isGroup) {
     if (isBanned(jid, sender, senderPn)) return false
-    const groupAdmins = await groupAdminsFor(jid, isGroup)
+    const groupAdmins = await platform.groupAdmins(jid, isGroup)
     return isBotAdminEither(sender, senderPn, isGroup, groupAdmins, jid) || isOwnerOrGlobalAdmin(sender, senderPn)
   }
 
-  // Mentioned JID takes priority over a typed number in args. A mentioned
-  // @lid JID is resolved to phone-form first, since bot_admins stores numbers.
+  // A mentioned user takes priority over a typed number in args.
   function resolveTarget(raw, args) {
-    const mentionedJid = raw?.message?.extendedTextMessage?.contextInfo?.mentionedJid?.[0]
-    let number
-    if (mentionedJid) {
-      const pnJid = mentionedJid.endsWith('@lid') ? resolvePn(mentionedJid) : mentionedJid
-      number = pnJid ? toNumber(pnJid) : undefined
-    } else {
-      // Strip +, spaces and dashes so a typed "+234 913..." still resolves.
-      number = (args[0] ?? '').replace(/[^\d]/g, '')
-    }
+    const mentioned = platform.mentionedUser(raw)
+    // Strip +, spaces and dashes so a typed "+234 913..." still resolves.
+    const number = mentioned ? mentioned.number : (args[0] ?? '').replace(/[^\d]/g, '')
     return /^\d+$/.test(number ?? '') ? number : undefined
   }
 
@@ -1224,7 +1192,7 @@ export function createRouter({ dict, games, enqueue, logger, getGroupAdmins, db,
     const game = games.get(jid)
     if (!game) return
     if (expectedType && gameTypes.get(jid) !== expectedType) return
-    const groupAdmins = await groupAdminsFor(jid, isGroup)
+    const groupAdmins = await platform.groupAdmins(jid, isGroup)
     // The admin lookup can take seconds; the game may have finished (and a new
     // one started) meanwhile. Never end — or games.delete() — a game other
     // than the one this command was aimed at.
@@ -1473,7 +1441,7 @@ export function createRouter({ dict, games, enqueue, logger, getGroupAdmins, db,
     }
 
     if (cmd === 'help') {
-      const groupAdmins = await groupAdminsFor(jid, isGroup)
+      const groupAdmins = await platform.groupAdmins(jid, isGroup)
       const isAdmin = isBotAdminEither(sender, senderPn, isGroup, groupAdmins, jid)
       const isOwner = isOwnerOrGlobalAdmin(sender, senderPn)
 
@@ -1597,18 +1565,18 @@ export function createRouter({ dict, games, enqueue, logger, getGroupAdmins, db,
       const mentions = []
       if (OWNER) {
         lines.push(`Owner: @${toNumber(OWNER)}`)
-        mentions.push(`${OWNER}@s.whatsapp.net`)
+        mentions.push(platform.mentionId(OWNER))
       } else {
         lines.push(`Owner: not set`)
       }
       if (ADMINS.length > 0) {
         lines.push(`Global: ${ADMINS.map((a) => `@${toNumber(a)}`).join(' ')}`)
-        mentions.push(...ADMINS.map((a) => `${a}@s.whatsapp.net`))
+        mentions.push(...ADMINS.map(platform.mentionId))
       } else {
         lines.push(`Global: none`)
       }
       if (isGroup) {
-        const groupAdmins = await groupAdminsFor(jid, isGroup)
+        const groupAdmins = await platform.groupAdmins(jid, isGroup)
         if (groupAdmins.length > 0) {
           lines.push(`Group: ${groupAdmins.map((a) => `@${toNumber(a)}`).join(' ')}`)
           mentions.push(...groupAdmins)
@@ -1618,7 +1586,7 @@ export function createRouter({ dict, games, enqueue, logger, getGroupAdmins, db,
         const botAdmins = db.botAdmins?.(jid) ?? []
         if (botAdmins.length > 0) {
           lines.push(`Bot admins: ${botAdmins.map((n) => `@${n}`).join(' ')}`)
-          mentions.push(...botAdmins.map((n) => `${n}@s.whatsapp.net`))
+          mentions.push(...botAdmins.map(platform.mentionId))
         } else {
           lines.push(`Bot admins: none`)
         }
@@ -1648,7 +1616,7 @@ export function createRouter({ dict, games, enqueue, logger, getGroupAdmins, db,
           return
         }
       } else {
-        const groupAdmins = await groupAdminsFor(jid, isGroup)
+        const groupAdmins = await platform.groupAdmins(jid, isGroup)
         if (!isBotAdminEither(sender, senderPn, isGroup, groupAdmins, jid) && !isOwnerOrGlobalAdmin(sender, senderPn)) {
           enqueue(jid, { text: `Admins only.`, mentions: [], kind: 'misc' })
           return
@@ -1730,10 +1698,10 @@ export function createRouter({ dict, games, enqueue, logger, getGroupAdmins, db,
       }
       if (cmd === 'promote') {
         const added = db.addBotAdmin(jid, target, { addedBy: toNumber(sender), ts: now })
-        enqueue(jid, { text: added ? `Promoted @${target}.` : `@${target} is already a bot admin.`, mentions: [`${target}@s.whatsapp.net`], kind: 'misc' })
+        enqueue(jid, { text: added ? `Promoted @${target}.` : `@${target} is already a bot admin.`, mentions: [platform.mentionId(target)], kind: 'misc' })
       } else {
         const removed = db.delBotAdmin(jid, target)
-        enqueue(jid, { text: removed ? `Demoted @${target}.` : `@${target} is not a bot admin.`, mentions: [`${target}@s.whatsapp.net`], kind: 'misc' })
+        enqueue(jid, { text: removed ? `Demoted @${target}.` : `@${target} is not a bot admin.`, mentions: [platform.mentionId(target)], kind: 'misc' })
       }
       return
     }
@@ -1752,7 +1720,7 @@ export function createRouter({ dict, games, enqueue, logger, getGroupAdmins, db,
         if (list.length === 0) {
           enqueue(jid, { text: `No one is banned here.`, mentions: [], kind: 'misc' })
         } else {
-          enqueue(jid, { text: `*Banned from games:*\n${list.map((n) => `@${n}`).join('\n')}`, mentions: list.map((n) => `${n}@s.whatsapp.net`), kind: 'misc' })
+          enqueue(jid, { text: `*Banned from games:*\n${list.map((n) => `@${n}`).join('\n')}`, mentions: list.map(platform.mentionId), kind: 'misc' })
         }
         return
       }
@@ -1763,10 +1731,10 @@ export function createRouter({ dict, games, enqueue, logger, getGroupAdmins, db,
       }
       if (cmd === 'ban') {
         const added = db.addBan(jid, target)
-        enqueue(jid, { text: added ? `Banned @${target} from games.` : `@${target} is already banned.`, mentions: [`${target}@s.whatsapp.net`], kind: 'misc' })
+        enqueue(jid, { text: added ? `Banned @${target} from games.` : `@${target} is already banned.`, mentions: [platform.mentionId(target)], kind: 'misc' })
       } else {
         const removed = db.delBan(jid, target)
-        enqueue(jid, { text: removed ? `Unbanned @${target}.` : `@${target} is not banned.`, mentions: [`${target}@s.whatsapp.net`], kind: 'misc' })
+        enqueue(jid, { text: removed ? `Unbanned @${target}.` : `@${target} is not banned.`, mentions: [platform.mentionId(target)], kind: 'misc' })
       }
       return
     }
@@ -2220,7 +2188,7 @@ export function createRouter({ dict, games, enqueue, logger, getGroupAdmins, db,
           if (TRACE_LOG) logger?.info(`TRACE: DROP rate-limit sender=${sender}`)
           return // silent by design, see overCommandLimit
         }
-        const groupAdmins = await groupAdminsFor(jid, isGroup)
+        const groupAdmins = await platform.groupAdmins(jid, isGroup)
         if (TRACE_LOG) logger?.info(`TRACE: groupAdmins n=${groupAdmins?.length ?? 0}`)
         if (!isBotAdminEither(sender, senderPn, isGroup, groupAdmins, jid) && !isOwnerOrGlobalAdmin(sender, senderPn)) {
           if (TRACE_LOG) logger?.info(`TRACE: DENY not-admin sender=${sender} pn=${senderPn} owner=${OWNER}`)

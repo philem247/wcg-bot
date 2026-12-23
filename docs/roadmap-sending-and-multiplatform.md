@@ -202,17 +202,19 @@ seconds and can starve other chats. The fix has three parts:
 
 ### Stage A: adapter split (nothing user-visible changes)
 
-**Status:** not started
+**Status:** built 2026-12-23, uncommitted, tests pass, not yet tried on the live
+bot.
 
-- One small adapter interface: `send(chatId, text / image / mentions)`,
-  `getAdmins(chatId)`, `resolveSender(msg)`, `formatText()`.
-- Platform-prefixed chat and user IDs in the DB (`wa:`, `tg:`, `dc:`), with a
-  migration for existing rows.
-- Move WhatsApp-specific code out of `transport/router.js` behind the adapter:
-  JID handling, LID resolution, `*bold*` formatting, group admin lookups.
-- Engines in `engine/` stay untouched; they only emit events.
-- Risk: this touches the most code and the router tests. Keep the existing
-  tests passing as the safety net.
+- `transport/platform-wa.js` holds the WhatsApp identity rules: owner and admin
+  checks, `@lid` to phone resolution, tagged users, mention IDs, group admin
+  lookup. `createRouter` takes it as `platform` (WhatsApp by default).
+- **No database migration** (decided 2026-12-23, replaces the `wa:` prefix
+  plan). WhatsApp IDs stay as they are, since they already end in `@g.us`,
+  `@s.whatsapp.net` or `@lid`. Only new platforms use a prefix (`tg:`, `dc:`).
+- Left for Stage B: converting `*bold*` and `@mentions` when sending, and
+  moving the owner and admin number display in `/admins` behind the adapter.
+  Adapter methods must not use `this`.
+- Engines, database, rendering and pacing are unchanged.
 
 ### Stage B: Telegram
 
