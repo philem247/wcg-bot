@@ -271,6 +271,15 @@ const tests = [
     },
   },
   {
+    name: 'DM: with an owner set, strangers are pointed to the owner, no ID shown',
+    run: async () => {
+      const r = rig()
+      await r.dm(MEMBER, '/start')
+      assert.match(r.sent[0].text, /owner's approval/)
+      assert.ok(!r.sent[0].text.includes(String(MEMBER)))
+    },
+  },
+  {
     name: '@botname, ignored senders, anonymous admin, help',
     run: async () => {
       const r = rig()

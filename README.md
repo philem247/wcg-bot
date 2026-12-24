@@ -82,6 +82,7 @@ Environment variables (defined in `.env` and read from `config.js`):
 | `TELEGRAM_ENABLED` | `true` | `false` turns Telegram off without removing the token |
 | `TELEGRAM_BOT_TOKEN` | empty | Telegram bot token; Telegram is off without it |
 | `TELEGRAM_OWNER` | empty | Owner's numeric Telegram user ID |
+| `TELEGRAM_CONTACT` | empty | Username shown to people who need access, e.g. `@yourname` |
 | `TELEGRAM_ADMINS` | empty | Comma-separated global admins, numeric Telegram user IDs |
 | `PHONE_NUMBER` | required with WhatsApp | Bot's WhatsApp number, digits only, no + |
 | `OWNER` | required | Bot owner's number for full control everywhere |

@@ -3,7 +3,7 @@ import { Bot, InputFile } from 'grammy'
 import { parseCommand } from './commands.js'
 import { createOutbox } from './outbox.js'
 import { createTelegramPlatform, ANONYMOUS_NAME } from './platform-tg.js'
-import { PREFIX } from '../config.js'
+import { PREFIX, TELEGRAM_CONTACT } from '../config.js'
 
 const MAX_CHARS = 4096
 const MAX_CAPTION = 1024
@@ -20,6 +20,7 @@ const GOODBYE = '👋 This group is no longer approved, so I am leaving. Goodbye
 const MAX_RETRY_AFTER_S = 25
 const WELCOME = `👋 Thanks for adding me. Send ${PREFIX}help to see the games.`
 const DM_LINE = 'I run games in groups. Add me to a group.'
+const CONTACT = TELEGRAM_CONTACT ? ` Contact ${TELEGRAM_CONTACT} for access.` : ''
 
 const escapeHtml = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 
@@ -268,7 +269,9 @@ export function createTelegramHandlers({
       if (!isGroup && !owner) {
         if (text.split(/\s+/)[0] === '/start' && !greeted.has(sender)) {
           greeted.add(sender)
-          say(jid, `${DM_LINE}\nYour Telegram ID: ${msg.from.id}`)
+          say(jid, platform.ownerId
+            ? `${DM_LINE}\nGroups need the owner's approval.${CONTACT}`
+            : `${DM_LINE}\nYour Telegram ID: ${msg.from.id}`)
         }
         return
       }
@@ -291,7 +294,7 @@ export function createTelegramHandlers({
           if (!row.notified) {
             db.markTgExpiryNotified(jid)
             games.delete(jid)
-            say(jid, `This group's approval has expired. Ask the owner to renew it. ID: ${jid}`)
+            say(jid, `This group's approval has expired. Ask the owner to renew it.${CONTACT} ID: ${jid}`)
           }
           return
         }
@@ -389,7 +392,7 @@ export function createTelegramHandlers({
     }
     if (approved(db.tgChat(jid), now)) return
     logger?.info(`telegram: added to unapproved group ${jid}`)
-    say(jid, `This group needs owner approval, id ${jid}`)
+    say(jid, `This group needs owner approval, id ${jid}.${CONTACT}`)
     if (platform.ownerId) {
       await dm(platform.ownerId, `Approval needed: ${chat.title ?? 'a group'} (${jid})`, jid, [['Forever', 'f'], ['30 days', 'm'], ['Reject', 'r']])
     }

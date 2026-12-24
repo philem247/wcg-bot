@@ -101,6 +101,8 @@ export const ADMINS = (process.env.ADMINS || '')
 export const TELEGRAM_BOT_TOKEN = envStr('TELEGRAM_ENABLED', 'true').toLowerCase() !== 'false'
   ? envStr('TELEGRAM_BOT_TOKEN', '') : '';
 export const TELEGRAM_OWNER = envStr('TELEGRAM_OWNER', '');
+// Shown to strangers so they can ask for access, e.g. @username.
+export const TELEGRAM_CONTACT = envStr('TELEGRAM_CONTACT', '');
 export const TELEGRAM_ADMINS = envStr('TELEGRAM_ADMINS', '').split(',').map(s => s.trim()).filter(Boolean);
 for (const id of [TELEGRAM_OWNER, ...TELEGRAM_ADMINS].filter(Boolean)) {
   if (!/^\d+$/.test(id)) {
