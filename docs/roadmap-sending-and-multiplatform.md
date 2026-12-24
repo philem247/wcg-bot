@@ -284,7 +284,7 @@ Follow-up after first live test (2026-12-23), built and confirmed:
 Still to do:
 
 - Bot profile in BotFather: description, about text, picture.
-- Before launch: database backups (subscriptions live there), privacy policy.
+- Database backups: done 2026-12-24. Own privacy policy: skipped for now by the owner (Telegram standard bot policy applies).
 
 ### Stage C: Discord
 
