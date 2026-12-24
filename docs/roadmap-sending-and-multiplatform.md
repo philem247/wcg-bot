@@ -227,6 +227,8 @@ Decided: commands and game starts are **admins only**, as on WhatsApp. Built in
 
 - **B1:** connect, commands, text games, player names, admin checks.
 - **B2:** images (logo, flag), spelling audio, reactions.
+- **Database backup** (2026-12-24, built, not yet confirmed live): weekly and on
+  `/backup`, sent to the owner on Telegram, without WhatsApp keys. Restore steps in README.
 
 Shape:
 

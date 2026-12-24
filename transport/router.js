@@ -1560,6 +1560,7 @@ export function createRouter({ dict, games, enqueue, logger, getGroupAdmins, db,
         )
         if (isOwnerOnly(sender, senderPn)) lines.push(`▸ ${PREFIX}vacuum`)
         lines.push(...(platform.ownerHelp ?? []))
+        if (isOwnerOnly(sender, senderPn)) lines.push(...(platform.ownerOnlyHelp ?? []))
       }
 
       lines.push(

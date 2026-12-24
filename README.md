@@ -72,6 +72,18 @@ Game starts and commands are for admins, as on WhatsApp. `/promote`, `/demote`, 
 
 Set `WHATSAPP_ENABLED=false` to run Telegram only.
 
+### Database backups
+
+With `TELEGRAM_OWNER` set, the bot privately sends the owner a copy of the database once a week, and on `/backup` (owner only, private chat). It holds scores, settings, approved groups and player IDs and names, but **no WhatsApp credentials**.
+
+To restore:
+
+1. Stop the bot.
+2. Replace `wcg.db` (or your `DB_PATH` file) with the backup file.
+3. **Delete `wcg.db-wal` and `wcg.db-shm`** if they exist. Leftovers from the old database can corrupt the restored one.
+4. If you use WhatsApp, remove `SESSION_ID` from `.env` and any hosting panel. It carries the identity but not the Signal keys, so reusing it would leave groups undecryptable.
+5. Start the bot and pair WhatsApp again with the code it prints (remove the old entry under **Linked Devices**). Save the new `SESSION_ID`.
+
 ## Configuration
 
 Environment variables (defined in `.env` and read from `config.js`):

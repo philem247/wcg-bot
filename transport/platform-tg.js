@@ -43,6 +43,7 @@ export function createTelegramPlatform({ api, db, logger, ownerId = TELEGRAM_OWN
       `▸ ${PREFIX}unapprove <id> (private chat)`,
       `▸ ${PREFIX}groups (private chat)`,
     ],
+    ownerOnlyHelp: [`▸ ${PREFIX}backup (private chat)`],
     rememberName,
     rememberUser,
 

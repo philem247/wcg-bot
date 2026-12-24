@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
-import { rmSync, mkdtempSync } from 'node:fs'
+import { rmSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openDb, startOfWeek } from './db.js'
+import { useSqliteAuthState } from './auth.js'
 
 const tests = [
   {
@@ -815,6 +816,50 @@ const tests = [
       const mem = openDb(':memory:')
       assert.equal(mem.vacuum().after, 0)
       mem.close()
+    },
+  },
+  {
+    name: 'snapshot: all data, no WhatsApp keys in the bytes, restorable',
+    fn: () => {
+      const dir = mkdtempSync(join(tmpdir(), 'wcg-snap-'))
+      const temps = () => readdirSync(tmpdir()).filter((f) => f.startsWith('wcg-backup-')).length
+      const db = openDb(join(dir, 'live.db'))
+      useSqliteAuthState({ existingDb: db.sqlite })
+      db.sqlite.prepare('INSERT INTO wa_keys VALUES (?, ?, ?)').run('session', '1', 'TOPSECRETKEY')
+      db.sqlite.prepare('INSERT INTO wa_dead_sessions VALUES (?, ?)').run('DEADNOISEPUB', 1)
+      db.setSetting('j', 'pool', 'on')
+      db.recordGame({ jid: 'j', mode: 'easy', type: 'chain', startedAt: 1, endedAt: 2, words: 3, results: [{ player: 'a', placement: 1 }] })
+      db.setTgName('1', 'Ada')
+
+      const before = temps()
+      const bytes = db.snapshot()
+      assert.equal(temps(), before)
+      assert(!bytes.includes('TOPSECRETKEY') && !bytes.includes('DEADNOISEPUB'))
+
+      const file = join(dir, 'restored.db')
+      writeFileSync(file, bytes)
+      const restored = openDb(file)
+      const tables = db.sqlite.prepare("SELECT type, name FROM sqlite_master ORDER BY name").all()
+      assert.deepEqual(restored.sqlite.prepare("SELECT type, name FROM sqlite_master ORDER BY name").all(), tables)
+      for (const { type, name } of tables.filter((t) => t.type === 'table')) {
+        const rows = (d) => d.sqlite.prepare(`SELECT * FROM "${name}"`).all()
+        assert.deepEqual(rows(restored), name.startsWith('wa_') ? [] : rows(db), `${type} ${name}`)
+      }
+      restored.setSetting('j', 'pool', 'off') // upserts need the primary keys
+      assert.equal(restored.getSetting('j', 'pool'), 'off')
+      restored.setTgName('1', 'Bea')
+      assert.equal(restored.tgName('1'), 'Bea')
+
+      // A failure still detaches and removes the temp file.
+      db.sqlite.exec('BEGIN')
+      assert.throws(() => db.snapshot())
+      db.sqlite.exec('ROLLBACK')
+      assert.equal(temps(), before)
+      assert(db.snapshot().length > 0)
+
+      restored.close()
+      db.close()
+      rmSync(dir, { recursive: true, force: true })
     },
   },
 ]

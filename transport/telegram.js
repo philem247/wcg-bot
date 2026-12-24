@@ -13,6 +13,7 @@ const STALE_MS = 2 * 60 * 1000
 const DAY_MS = 24 * 60 * 60 * 1000
 const REMIND_BEFORE_MS = 3 * DAY_MS
 const REMIND_EVERY_MS = 60 * 60 * 1000
+const BACKUP_EVERY_MS = 7 * DAY_MS
 // Lets a supergroup migration message arrive before an "added" event is acted on.
 const ADD_DELAY_MS = 5000
 const GOODBYE = '👋 This group is no longer approved, so I am leaving. Goodbye.'
@@ -155,6 +156,7 @@ const OWNER_MENU = [
   ['approve', 'approve a group'],
   ['unapprove', 'remove a group and leave it'],
   ['groups', 'list approved groups'],
+  ['backup', 'send me a database backup'],
 ]
 
 export async function setCommandMenus({ api, ownerId, logger }) {
@@ -233,6 +235,23 @@ export function createTelegramHandlers({
     say(jid, `Approved ${target} (${until(expiresAt)}).`)
   }
 
+  // To the owner only. The time of the last successful send is kept in the db.
+  async function sendBackup() {
+    if (!platform.ownerId) return false
+    let file
+    try {
+      file = db.snapshot()
+    } catch (e) {
+      logger?.error(`telegram: backup failed: ${e?.message}`)
+      return false
+    }
+    const now = clock()
+    const name = `wcg-backup-${new Date(now).toISOString().slice(0, 10)}.db`
+    if (!await attempt('sending the backup', () => api.sendDocument(Number(platform.ownerId), new InputFile(file, name)))) return false
+    db.setSetting('tg', 'backupSentAt', String(now))
+    return true
+  }
+
   function migrate(from, to) {
     migrated.add(to)
     pendingAdds.delete(to)
@@ -285,6 +304,13 @@ export function createTelegramHandlers({
         if (!owner) return
         if (isGroup) return say(jid, 'Use this in a private chat with me.')
         return accessCommand(jid, parsed, now)
+      }
+
+      if (parsed?.cmd === 'backup') {
+        // Owner only, private chat only; everyone else gets no answer.
+        if (isGroup || !platform.isOwnerOnly(sender)) return
+        if (!await sendBackup()) say(jid, 'Backup failed. Check the log.')
+        return
       }
 
       if (isGroup) {
@@ -367,6 +393,10 @@ export function createTelegramHandlers({
       }
     },
 
+    async backupIfDue() {
+      if (clock() - Number(db.getSetting('tg', 'backupSentAt', 0)) >= BACKUP_EVERY_MS) await sendBackup()
+    },
+
     // DMs the owner once about each approval ending within 3 days.
     async remindExpiring() {
       if (!platform.ownerId) return
@@ -416,6 +446,8 @@ export function createTelegram({ token, db, games, logger, makeRouter }) {
   bot.catch((err) => logger.error(`telegram: update failed: ${safe(err.error)}`))
 
   let stopped = false
+  const backup = () => handlers.backupIfDue().catch((e) => logger.error(`telegram: backup failed: ${safe(e)}`))
+
   let retry
   let reminders
   let announced = false
@@ -423,13 +455,14 @@ export function createTelegram({ token, db, games, logger, makeRouter }) {
     logger.info(`Telegram connected as @${me.username}`)
     if (announced) return // polling restarted
     announced = true
-    reminders = setInterval(remind, REMIND_EVERY_MS)
+    reminders = setInterval(() => { remind(); backup() }, REMIND_EVERY_MS)
     await setCommandMenus({ api: bot.api, ownerId: platform.ownerId, logger })
     if (platform.ownerId) {
       await bot.api.sendMessage(Number(platform.ownerId), '✅ Bot is online.')
         .catch((e) => logger.warn(`telegram: startup DM failed: ${safe(e)}`))
     }
     await remind()
+    await backup()
   }
   function poll() {
     bot.start({

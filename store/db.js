@@ -1,4 +1,6 @@
-import { statSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { fold, isWord } from '../engine/normalize.js'
 
@@ -392,6 +394,37 @@ export function openDb(path = process.env.DB_PATH ?? 'wcg.db') {
       db.exec('VACUUM')
       db.exec('PRAGMA wal_checkpoint(TRUNCATE)')
       return { before, after: diskBytes(), tables: topTables() }
+    },
+
+    // A copy of the database as a Buffer, without WhatsApp credentials: wa_*
+    // tables (store/auth.js) are created empty. Built table by table into a fresh
+    // file, so secrets never touch it (copy-then-delete would leave them in free pages).
+    // ponytail: synchronous, blocks the event loop; fine while the db is small.
+    snapshot() {
+      const dir = mkdtempSync(join(tmpdir(), 'wcg-backup-'))
+      try {
+        const file = join(dir, 'backup.db')
+        db.prepare('ATTACH DATABASE ? AS bak').run(file)
+        try {
+          db.exec('BEGIN')
+          try {
+            const schema = db.prepare("SELECT type, name, sql FROM sqlite_master WHERE type IN ('table', 'index') AND sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY type = 'index'").all()
+            for (const { type, name, sql } of schema) {
+              db.exec(sql.replace(/^CREATE (TABLE|(UNIQUE )?INDEX) /, '$&bak.'))
+              if (type === 'table' && !name.startsWith('wa_')) db.exec(`INSERT INTO bak."${name}" SELECT * FROM main."${name}"`)
+            }
+            db.exec('COMMIT')
+          } catch (e) {
+            db.exec('ROLLBACK')
+            throw e
+          }
+        } finally {
+          db.exec('DETACH DATABASE bak')
+        }
+        return readFileSync(file)
+      } finally {
+        rmSync(dir, { recursive: true, force: true })
+      }
     },
 
     recordGame({ jid, mode, type, startedAt, endedAt, words, results }) {

@@ -32,6 +32,7 @@ function rig({ ownerId = String(OWNER) } = {}) {
     answerCallbackQuery: record('answerCallbackQuery'),
     editMessageText: record('editMessageText'),
     setMyCommands: record('setMyCommands'),
+    sendDocument: record('sendDocument'),
   }
   const platform = createTelegramPlatform({ api, db, ownerId, adminIds: ['2'] })
   const router = createRouter({ dict: { has: () => true, randomLetter: () => 'a' }, games, enqueue, db, platform })
@@ -58,7 +59,7 @@ function rig({ ownerId = String(OWNER) } = {}) {
     })
     await tick()
   }
-  return { db, sent, games, handlers, clock, say, dm, add, press, of, buttons, calls, state, hold, tick }
+  return { db, api, sent, games, handlers, clock, say, dm, add, press, of, buttons, calls, state, hold, tick }
 }
 
 const tests = [
@@ -239,6 +240,48 @@ const tests = [
     },
   },
   {
+    name: '/backup and /help line: owner only, private chat only',
+    run: async () => {
+      const r = rig()
+      r.db.approveTgChat(GROUP, null)
+      await r.say(OWNER, '/backup') // group
+      await r.say(3, '/backup') // group admin
+      await r.dm(2, '/backup') // global admin
+      await r.dm(MEMBER, '/backup')
+      assert.equal(r.of('sendDocument').length, 0)
+      assert.equal(r.sent.length, 0)
+      await r.dm(OWNER, '/backup')
+      const [[to, file]] = r.of('sendDocument')
+      assert.equal(to, OWNER)
+      assert.match(file.filename, /^wcg-backup-\d{4}-\d\d-\d\d\.db$/)
+      await r.dm(2, '/help')
+      assert.doesNotMatch(r.sent.at(-1).text, /\/backup/)
+      await r.dm(OWNER, '/help')
+      assert.match(r.sent.at(-1).text, /\/backup/)
+    },
+  },
+  {
+    name: 'weekly backup: due at first run, then after 7 days; failures retry; no owner does nothing',
+    run: async () => {
+      const r = rig()
+      const send = r.api.sendDocument
+      r.api.sendDocument = async () => { throw new Error('down') }
+      await r.handlers.backupIfDue()
+      assert.equal(r.db.getSetting('tg', 'backupSentAt'), null)
+      r.api.sendDocument = send
+      await r.handlers.backupIfDue()
+      r.clock.now += 7 * DAY - 1
+      await r.handlers.backupIfDue()
+      assert.equal(r.of('sendDocument').length, 1)
+      r.clock.now += 1
+      await r.handlers.backupIfDue()
+      assert.equal(r.of('sendDocument').length, 2)
+      const none = rig({ ownerId: '' })
+      await none.handlers.backupIfDue()
+      assert.equal(none.of('sendDocument').length, 0)
+    },
+  },
+  {
     name: 'command menus; owner /start and /help list the access commands',
     run: async () => {
       const r = rig()
@@ -247,7 +290,7 @@ const tests = [
       assert.equal(group[1], 'all_chat_administrators')
       for (const c of ['logo', 'flag', 'spell']) assert.ok(group[0].includes(c), c)
       assert.ok(!group[0].some((c) => ['approve', 'groups'].includes(c)))
-      assert.deepEqual(owner[0].slice(-3), ['approve', 'unapprove', 'groups'])
+      assert.deepEqual(owner[0].slice(-3), ['unapprove', 'groups', 'backup'])
       await r.dm(OWNER, '/start')
       for (const c of ['approve <id>', 'unapprove <id>', 'groups']) assert.ok(r.sent.at(-1).text.includes(`/${c}`), c)
     },
