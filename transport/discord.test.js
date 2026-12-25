@@ -126,13 +126,15 @@ const tests = [
       assert.deepEqual(r.db.bans(CHANNEL), ['5'])
       assert.equal(toDiscord(r.sent.at(-1).text, r.sent.at(-1).mentions), 'Banned <@5> from games.')
       await r.slash(1, 'logo', { args: 'start' })
-      assert.match(r.sent.at(-1).text, /coming soon/)
+      assert.doesNotMatch(r.sent.at(-1).text, /coming soon/)
+      r.games.delete(CHANNEL)
       await r.slash(3, 'wcg', { args: 'start' })
       assert.ok(r.games.has(CHANNEL))
       await r.say(5, 'join')
       assert.match(r.sent.at(-1).text, /dc:5|joined/i)
       await r.slash(2, 'help')
-      assert.doesNotMatch(r.sent.at(-1).text, /WhatsApp|\/logo|\/backup/)
+      assert.doesNotMatch(r.sent.at(-1).text, /WhatsApp|\/backup/)
+      for (const c of ['/logo', '/flag', '/spell']) assert.ok(r.sent.at(-1).text.includes(c), c)
       assert.ok(r.sent.at(-1).text.includes('/approve <server id>'))
     },
   },
@@ -204,7 +206,7 @@ const tests = [
     },
   },
   {
-    name: 'sending: split at 2000, only listed users pinged, reply, reactions dropped, errors scrubbed',
+    name: 'sending: split at 2000, only listed users pinged, reply, errors scrubbed',
     run: async () => {
       assert.equal(toChunks(Array(50).fill('x'.repeat(100)).join('\n'), []).length, 3)
       assert.ok(toChunks('*'.repeat(9000), []).every((c) => c.length <= 2000))
@@ -215,10 +217,43 @@ const tests = [
       assert.equal(calls[0][0], '100')
       assert.deepEqual(calls[0][1].allowedMentions, { parse: [], users: ['5'], repliedUser: false })
       assert.equal(calls[0][1].reply.messageReference, '42')
-      await send(CHANNEL, { react: { text: 'ok' } })
+      await send(CHANNEL, { react: { text: 'ok' } }) // no target
       assert.equal(calls.length, 1)
       fail = Object.assign(new Error('token SECRET'), { code: 50013 })
       await assert.rejects(send(CHANNEL, { text: 'hi' }), (e) => e.message === 'discord send failed: 50013')
+    },
+  },
+  {
+    name: 'files: neutral names, caption on the first message, upload failure is scrubbed',
+    run: async () => {
+      const calls = []
+      let fail
+      const send = createDiscordSender({ api: { send: async (...args) => { if (fail) throw fail; calls.push(args[1]) } } })
+      await send(CHANNEL, { audioPath: '/x/necessary.mp3' })
+      assert.deepEqual(calls[0].files, [{ attachment: '/x/necessary.mp3', name: 'clip.mp3' }])
+      assert.equal(calls[0].content, '')
+      await send(CHANNEL, { imagePath: '/x/Nigeria.PNG', text: '*who?* @dc:5', mentions: ['dc:5'] })
+      assert.deepEqual(calls[1].files, [{ attachment: '/x/Nigeria.PNG', name: 'image.png' }])
+      assert.equal(calls[1].content, '**who?** <@5>')
+      assert.deepEqual(calls[1].allowedMentions.users, ['5'])
+      await send(CHANNEL, { imagePath: '/x/3M.jpg', text: Array(50).fill('x'.repeat(100)).join('\n') })
+      assert.deepEqual(calls.slice(2).map((c) => !!c.files), [true, false, false])
+      fail = Object.assign(new Error('token SECRET'), { code: 50013 })
+      await assert.rejects(send(CHANNEL, { audioPath: 'a.mp3' }), (e) => e.message === 'discord send failed: 50013')
+    },
+  },
+  {
+    name: 'reactions: added, cleared, failure swallowed',
+    run: async () => {
+      const calls = []
+      const api = {
+        react: async (...args) => { calls.push(['react', ...args]); throw new Error('Missing Permissions') },
+        unreact: async (...args) => { calls.push(['unreact', ...args]) },
+      }
+      const send = createDiscordSender({ api })
+      await send(CHANNEL, { react: { text: '✅', key: { id: '7' } } })
+      await send(CHANNEL, { react: { text: '' }, quoted: { id: '8' } })
+      assert.deepEqual(calls, [['react', '100', '7', '✅'], ['unreact', '100', '8', '✅']])
     },
   },
   {
@@ -226,8 +261,8 @@ const tests = [
     run: async () => {
       const list = slashCommands(createDiscordPlatform().unsupported)
       const names = list.map((c) => c.name)
-      for (const c of ['wcg', 'trivia', 'approve', 'groups', 'ban']) assert.ok(names.includes(c), c)
-      for (const c of ['logo', 'flag', 'spell', 'backup']) assert.ok(!names.includes(c), c)
+      for (const c of ['wcg', 'trivia', 'logo', 'flag', 'spell', 'approve', 'groups', 'ban']) assert.ok(names.includes(c), c)
+      assert.ok(!names.includes('backup'))
       assert.ok(list.length <= 100 && list.every((c) => /^[a-z]{1,32}$/.test(c.name) && c.description && c.options.length === 1))
       assert.equal(list.find((c) => c.name === 'ban').options[0].type, 6)
     },

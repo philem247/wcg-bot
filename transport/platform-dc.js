@@ -17,7 +17,7 @@ export function createDiscordPlatform({ ownerId = DISCORD_OWNER, adminIds = DISC
     ownerId,
     globalAdminIds: adminIds,
     riskNotice: undefined,
-    unsupported: new Set(['logo', 'flag', 'spell']), // images and audio: stage C2
+    unsupported: new Set(),
     userArg: '(pick the user)',
     // Extra /help lines for the owner and global admins (handled in discord.js).
     ownerHelp: [

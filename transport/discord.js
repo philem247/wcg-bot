@@ -1,5 +1,6 @@
 // Discord transport: sending, slash commands and access control (servers need approval).
-import { Client, Events, GatewayIntentBits, Partials, Options, PermissionFlagsBits, MessageFlags, ChannelType } from 'discord.js'
+import { Client, Events, GatewayIntentBits, Partials, Options, PermissionFlagsBits, MessageFlags, ChannelType, Routes } from 'discord.js'
+import { extname } from 'node:path'
 import { parseCommand } from './commands.js'
 import { createOutbox } from './outbox.js'
 import { createDiscordPlatform } from './platform-dc.js'
@@ -65,12 +66,27 @@ const allowed = (content) => ({
 })
 
 export function createDiscordSender({ api }) {
-  return async function send(jid, { text, mentions, quoted, react }) {
-    if (react || !text) return // reactions, images and audio: stage C2
+  return async function send(jid, { text, mentions, quoted, react, imagePath, audioPath }) {
+    const channelId = jid.slice(3)
+    if (react) {
+      const messageId = react.key?.id ?? quoted?.id
+      if (!messageId) return
+      // Cosmetic: a failure (no Add Reactions permission) is dropped, not retried.
+      // Empty text clears; the tick is the only reaction the bot uses.
+      return (react.text ? api.react(channelId, messageId, react.text) : api.unreact(channelId, messageId, '✅')).catch(() => {})
+    }
+    if (!text && !imagePath && !audioPath) return
+    // Upload names are fixed: the source file is named after the answer.
+    const files = []
+    if (audioPath) files.push({ attachment: audioPath, name: 'clip.mp3' })
+    if (imagePath) files.push({ attachment: imagePath, name: `image${extname(imagePath).toLowerCase()}` })
     let reply = quoted?.id ? { reply: { messageReference: quoted.id, failIfNotExists: false } } : {}
     try {
-      for (const content of toChunks(text, mentions)) {
-        await api.send(jid.slice(3), { content, allowedMentions: allowed(content), ...reply })
+      const chunks = text ? toChunks(text, mentions) : []
+      // The files go on the first message, with the first chunk as their caption.
+      for (let i = 0; i < Math.max(chunks.length, files.length ? 1 : 0); i++) {
+        const content = chunks[i] ?? ''
+        await api.send(channelId, { content, allowedMentions: allowed(content), ...(i === 0 && files.length ? { files } : {}), ...reply })
         reply = {}
       }
     } catch (e) {
@@ -82,7 +98,7 @@ export function createDiscordSender({ api }) {
 
 const DESCRIPTIONS = {
   help: 'all commands', wcg: 'word chain', wrg: 'word chain, random letters', trivia: 'trivia quiz',
-  scramble: 'word scramble', ttt: 'TicTacToe', concentration: 'name things in a category',
+  scramble: 'word scramble', spell: 'spelling bee', logo: 'logo quiz', flag: 'guess the flag', ttt: 'TicTacToe', concentration: 'name things in a category',
   riddle: 'riddle quest', careerpath: 'guess the footballer', tourney: 'trivia tournament',
   wordle: 'wordle tournament', stats: 'scores', admin: 'list admins', pending: 'most rejected words',
   ping: 'check I am online', addword: 'add a word', delword: 'remove a word', promote: 'make a bot admin',
@@ -369,6 +385,8 @@ export function createDiscord({ token, db, games, logger, makeRouter }) {
   const channel = async (id) => client.channels.cache.get(id) ?? client.channels.fetch(id)
   const api = {
     send: async (channelId, payload) => (await channel(channelId)).send(payload),
+    react: async (channelId, messageId, emoji) => (await channel(channelId)).messages.react(messageId, emoji),
+    unreact: async (channelId, messageId, emoji) => client.rest.delete(Routes.channelMessageOwnReaction(channelId, messageId, encodeURIComponent(emoji))),
     dm: (userId, payload) => client.users.send(userId, payload),
     guild: (id) => client.guilds.cache.get(id),
     leave: (id) => client.guilds.cache.get(id)?.leave(),

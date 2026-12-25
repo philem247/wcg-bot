@@ -97,7 +97,7 @@ A server that you (or a global admin) own is approved at once. Every other serve
 
 `/approve <server id> [days]`, `/unapprove <server id>` and `/groups` work for the owner and global admins in a private chat with the bot, as on Telegram.
 
-Commands are Discord's `/` menu; extra words go in the `args` box (`/wcg` with `start`). `/promote`, `/demote`, `/ban` and `/unban` ask you to pick the person. Players type `join`, digits and answers as normal messages. Admins are members with **Manage Server**, plus the owner and global admins; `/admin` lists only those who have spoken since the last restart. Logo Quiz, Guess the Flag and Spelling Bee are not on Discord yet.
+Commands are Discord's `/` menu; extra words go in the `args` box (`/wcg` with `start`). `/promote`, `/demote`, `/ban` and `/unban` ask you to pick the person. Players type `join`, digits and answers as normal messages. Admins are members with **Manage Server**, plus the owner and global admins; `/admin` lists only those who have spoken since the last restart. Logo Quiz, Guess the Flag and Spelling Bee work too: pictures and clips are sent as attachments (a spelling word arrives as `clip.mp3` with a play button), so the bot needs **Attach Files** in the channel.
 
 ## Configuration
 
