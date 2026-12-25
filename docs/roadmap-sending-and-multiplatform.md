@@ -288,10 +288,42 @@ Still to do:
 
 ### Stage C: Discord
 
-**Status:** not started
+**Status:** design approved by the owner 2026-12-25, not started. Do not build
+until the owner says so.
 
-- discord.js. Needs the message-content intent, slash commands or the same `/`
-  prefix, and role-based admin checks. Different formatting and rate limits.
+Shape:
+
+- Same single process. discord.js. Starts only when a token is set, with a
+  `DISCORD_ENABLED` off switch like Telegram. Its own outbox and pacing.
+- Commands are **native slash commands** (Discord's `/` menu), passed to the
+  existing router as text. Extra words go in one box (`/wcg start`). `/ban`,
+  `/unban`, `/promote`, `/demote` take a user picker (slash commands cannot
+  reply to a message). Each command must be acknowledged within 3 seconds.
+- Players type `join`, digits and answers as normal messages (needs the
+  Message Content Intent; Discord requires approval for it once a bot is large).
+- Admins: members with "Manage Server", plus owner and global admins by Discord
+  user ID.
+- **Each channel is its own "group"** (game and leaderboard), IDs prefixed
+  `dc:`. **Approval is per server**, with the same buttons, expiry days,
+  `/approve`, `/unapprove` and `/groups` as Telegram. Alerts go to the owner by
+  Discord DM.
+- To handle: WhatsApp `*bold*` must be sent as `**bold**`; send spelling clips
+  under a neutral filename; a Discord error must not stop the other platforms;
+  the WhatsApp traffic watchdog must ignore Discord games.
+
+Built in **two parts**, each tested before the next:
+
+- **C1:** connect, commands, text games, admin checks, server approval.
+- **C2:** logos, flags, spelling audio, reactions.
+
+Memory: the panel showed 250 to 380 MB in use with WhatsApp and Telegram
+(2026-12-25). Discord is estimated at 40 to 80 MB more (not measured). Keep
+discord.js caches small, measure on the owner's PC before deploying, and
+upgrade the server if the total nears 450 MB.
+
+Owner's setup before testing C1: create the application and bot in the Discord
+Developer Portal, turn on Message Content Intent, put the token and owner user
+ID in `.env`, invite the bot to a test server.
 
 ### Stage D: Slack
 
