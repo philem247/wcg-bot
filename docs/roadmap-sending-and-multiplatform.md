@@ -220,7 +220,7 @@ seconds and can starve other chats. The fix has three parts:
 
 **Status:** B1 built and confirmed working on Telegram
 2026-12-23 (owner tested on their PC). B2 built (Logo Quiz, Guess the Flag,
-Spelling Bee, photos, voice messages, reactions, backticks), confirmed working 2026-12-23. Not yet deployed to the server.
+Spelling Bee, photos, voice messages, reactions, backticks), confirmed working 2026-12-23. Deployed to the server and working.
 
 Decided: commands and game starts are **admins only**, as on WhatsApp. Built in
 **two parts**, each tested before the next.
@@ -292,7 +292,9 @@ Still to do:
 Servers the owner or a global admin owns are approved at once; all others wait,
 since seeing who added the bot would need the View Audit Log permission.
 `/admin` lists only admins seen since the last restart (listing members needs
-another privileged intent). C2 (logos, flags, spelling audio, reactions) built and confirmedworking on Discord (owner tested on their PC). Not yet deployed to the server.
+another privileged intent). C2 (logos, flags, spelling audio, reactions) built
+and confirmed working. Deployed to the server and working, memory under
+350 MB (2026-12-25).
 
 Shape:
 
