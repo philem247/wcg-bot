@@ -292,8 +292,7 @@ Still to do:
 Servers the owner or a global admin owns are approved at once; all others wait,
 since seeing who added the bot would need the View Audit Log permission.
 `/admin` lists only admins seen since the last restart (listing members needs
-another privileged intent). C2 (logos, flags, spelling audio, reactions) built,
-tests pass, not yet tried live.
+another privileged intent). C2 (logos, flags, spelling audio, reactions) built and confirmedworking on Discord (owner tested on their PC). Not yet deployed to the server.
 
 Shape:
 
