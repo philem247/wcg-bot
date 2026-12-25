@@ -288,7 +288,7 @@ Still to do:
 
 ### Stage C: Discord
 
-**Status:** C1 built 2026-12-25, tests pass, not yet tried on real Discord.
+**Status:** C1 built 2026-12-25, tests pass, confirmed working on Discord (owner tested on their PC).
 Servers the owner or a global admin owns are approved at once; all others wait,
 since seeing who added the bot would need the View Audit Log permission.
 `/admin` lists only admins seen since the last restart (listing members needs
