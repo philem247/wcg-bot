@@ -13,7 +13,7 @@ import { startLagMonitor } from './lag-monitor.js';
 import { loadDictionary } from './engine/dictionary.js';
 import { loadBank } from './engine/bank.js';
 import { createScheduler } from './engine/tick.js';
-import { PHONE_NUMBER, OWNER, LOG_LEVEL, SESSION_DIR, QUIET_SIGNAL_NOISE, AUTO_RESTART_HOURS, TRACE_LOG, OUTBOX_PER_CHAT_GAP_MS, OUTBOX_GLOBAL_PER_SECOND, WHATSAPP_ENABLED, TELEGRAM_BOT_TOKEN } from './config.js';
+import { PHONE_NUMBER, OWNER, LOG_LEVEL, SESSION_DIR, QUIET_SIGNAL_NOISE, AUTO_RESTART_HOURS, TRACE_LOG, OUTBOX_PER_CHAT_GAP_MS, OUTBOX_GLOBAL_PER_SECOND, WHATSAPP_ENABLED, TELEGRAM_BOT_TOKEN, DISCORD_BOT_TOKEN } from './config.js';
 
 const bootStart = Date.now();
 
@@ -78,8 +78,8 @@ process.on('uncaughtException', (err) => {
 const games = new Map(); // jid -> game
 // Traffic is expected while a game is actively playing, or a lobby already
 // has a player in it (state==='playing' covers trivia too — it has no lobby).
-// The watchdog is WhatsApp's: Telegram games say nothing about its socket.
-setTrafficProbe(() => [...games].some(([jid, g]) => !jid.startsWith('tg:') && (g.state === 'playing' || (g.state === 'lobby' && g.playerCount >= 1))));
+// The watchdog is WhatsApp's: Telegram and Discord games say nothing about its socket.
+setTrafficProbe(() => [...games].some(([jid, g]) => !/^(tg|dc):/.test(jid) && (g.state === 'playing' || (g.state === 'lobby' && g.playerCount >= 1))));
 
 // send() is direct network I/O; the outbox paces/queues everything in front of it
 // so no single game's sends can blow past WhatsApp's rate limit or starve another
@@ -96,7 +96,25 @@ const telegram = TELEGRAM_BOT_TOKEN
       makeRouter: ({ platform, enqueue }) => createRouter({ dict, games, enqueue, logger, db, bank, platform }),
     })
   : null;
-const enqueue = (jid, payload) => (jid.startsWith('tg:') ? telegram : outbox).enqueue(jid, payload);
+
+// Loaded only when used (discord.js costs memory), and a failure there must not
+// take the other platforms down.
+let discord = null;
+if (DISCORD_BOT_TOKEN) {
+  try {
+    const { createDiscord } = await import('./transport/discord.js');
+    discord = createDiscord({
+      token: DISCORD_BOT_TOKEN, db, games, logger,
+      makeRouter: ({ platform, enqueue }) => createRouter({ dict, games, enqueue, logger, db, bank, platform }),
+    });
+  } catch (e) {
+    logger.error(`Discord failed to start: ${String(e?.message).replaceAll(DISCORD_BOT_TOKEN, '***')}`);
+  }
+}
+const enqueue = (jid, payload) => {
+  const transport = jid.startsWith('tg:') ? telegram : jid.startsWith('dc:') ? discord : outbox;
+  transport?.enqueue(jid, payload);
+};
 
 // pump() (engine/tick.js) walks all games synchronously and does not await onEvents.
 // That's fine now: sendEvents just enqueues (synchronous), so it can never block
@@ -130,6 +148,7 @@ async function shutdown(signal) {
     scheduler.stop();
     outbox.stop();
     telegram?.stop();
+    discord?.stop();
     waShutdown(); // gracefully close the websocket
   } catch (e) {
     logger.error({ err: e }, 'Error during shutdown');

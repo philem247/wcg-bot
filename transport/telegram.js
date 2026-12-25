@@ -216,7 +216,7 @@ export function createTelegramHandlers({
   // /approve, /unapprove, /groups. Owner and global admins, private chat only.
   async function accessCommand(jid, { cmd, args }, now) {
     if (cmd === 'groups') {
-      const rows = db.tgChats()
+      const rows = db.tgChats().filter((r) => r.jid.startsWith('tg:')) // table shared with Discord
       return say(jid, rows.length === 0
         ? 'No approved groups.'
         : rows.map((r) => `${r.jid}${r.title ? ` ${r.title}` : ''} (${approved(r, now) ? '' : 'expired, '}${until(r.expires_at)})`).join('\n'))
@@ -401,7 +401,7 @@ export function createTelegramHandlers({
     async remindExpiring() {
       if (!platform.ownerId) return
       const now = clock()
-      for (const r of db.tgChats()) {
+      for (const r of db.tgChats().filter((r) => r.jid.startsWith('tg:'))) {
         if (r.reminded || r.expires_at === null || r.expires_at <= now || r.expires_at > now + REMIND_BEFORE_MS) continue
         const text = `Approval ends soon: ${r.title ?? 'a group'} (${r.jid}), ${until(r.expires_at)}.`
         if (await dm(platform.ownerId, text, r.jid, [['+30 days', 'm'], ['Forever', 'f']])) db.markTgReminded(r.jid)

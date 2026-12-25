@@ -116,6 +116,9 @@ const tests = [
 
       await r.dm(2, '/groups') // global admin
       assert.match(r.sent.at(-1).text, /tg:-100500 Quiz \(until \d{4}-\d\d-\d\d\)/)
+      r.db.approveTgChat('dc:900', null)
+      await r.dm(2, '/groups')
+      assert.doesNotMatch(r.sent.at(-1).text, /dc:/)
       await r.dm(OWNER, '/approve abc')
       assert.match(r.sent.at(-1).text, /Use \/approve/)
 
@@ -187,6 +190,7 @@ const tests = [
       const r = rig()
       r.db.approveTgChat(GROUP, r.clock.now + 10 * DAY, 'Quiz')
       r.db.approveTgChat('tg:-7', null)
+      r.db.approveTgChat('dc:900', r.clock.now + 9 * DAY) // Discord's row: never reminded here
       await r.handlers.remindExpiring()
       assert.equal(r.of('sendMessage').length, 0)
       r.clock.now += 8 * DAY

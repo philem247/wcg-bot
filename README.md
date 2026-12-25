@@ -9,7 +9,7 @@ This bot connects to WhatsApp through an unofficial connection, so WhatsApp can 
 - Only run it in groups where an admin added it.
 - Do not make it auto-join groups.
 
-The planned Telegram and Discord versions use those platforms' official bot APIs and do not carry this risk.
+Telegram and Discord use those platforms' official bot APIs and do not carry this risk.
 
 ## Requirements
 
@@ -84,6 +84,21 @@ To restore:
 4. If you use WhatsApp, remove `SESSION_ID` from `.env` and any hosting panel. It carries the identity but not the Signal keys, so reusing it would leave groups undecryptable.
 5. Start the bot and pair WhatsApp again with the code it prints (remove the old entry under **Linked Devices**). Save the new `SESSION_ID`.
 
+## Discord
+
+Optional, and runs beside the others in the same process. Each channel has its own game and leaderboard.
+
+1. At the [Discord Developer Portal](https://discord.com/developers/applications) create an application. On its **Bot** page copy the token into `DISCORD_BOT_TOKEN` and turn on **Message Content Intent** (without it the bot cannot log in).
+2. In Discord turn on **Developer Mode** (Settings, Advanced), right-click your name, **Copy User ID**, and put it in `DISCORD_OWNER`.
+3. Invite the bot with the OAuth2 URL Generator. Scopes: `bot` and `applications.commands`. Permissions: View Channels, Send Messages, Send Messages in Threads, Read Message History, Attach Files, Add Reactions. Do **not** grant Administrator.
+4. Restart the bot.
+
+A server that you (or a global admin) own is approved at once. Every other server needs approval, even if you added the bot there: the bot posts the server ID, messages the owner with approve and reject buttons, and stays silent until approved. The owner is also reminded 3 days before an approval ends. Your privacy settings must allow the bot to message you, so share a server with it.
+
+`/approve <server id> [days]`, `/unapprove <server id>` and `/groups` work for the owner and global admins in a private chat with the bot, as on Telegram.
+
+Commands are Discord's `/` menu; extra words go in the `args` box (`/wcg` with `start`). `/promote`, `/demote`, `/ban` and `/unban` ask you to pick the person. Players type `join`, digits and answers as normal messages. Admins are members with **Manage Server**, plus the owner and global admins; `/admin` lists only those who have spoken since the last restart. Logo Quiz, Guess the Flag and Spelling Bee are not on Discord yet.
+
 ## Configuration
 
 Environment variables (defined in `.env` and read from `config.js`):
@@ -96,6 +111,11 @@ Environment variables (defined in `.env` and read from `config.js`):
 | `TELEGRAM_OWNER` | empty | Owner's numeric Telegram user ID |
 | `TELEGRAM_CONTACT` | empty | Username shown to people who need access, e.g. `@yourname` |
 | `TELEGRAM_ADMINS` | empty | Comma-separated global admins, numeric Telegram user IDs |
+| `DISCORD_ENABLED` | `true` | `false` turns Discord off without removing the token |
+| `DISCORD_BOT_TOKEN` | empty | Discord bot token; Discord is off without it |
+| `DISCORD_OWNER` | empty | Owner's numeric Discord user ID |
+| `DISCORD_CONTACT` | empty | Shown to people who need access |
+| `DISCORD_ADMINS` | empty | Comma-separated global admins, numeric Discord user IDs |
 | `PHONE_NUMBER` | required with WhatsApp | Bot's WhatsApp number, digits only, no + |
 | `OWNER` | required | Bot owner's number for full control everywhere |
 | `ADMINS` | empty | Comma-separated global admins (same format) |

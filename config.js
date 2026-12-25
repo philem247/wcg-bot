@@ -109,9 +109,21 @@ for (const id of [TELEGRAM_OWNER, ...TELEGRAM_ADMINS].filter(Boolean)) {
     throw new Error(`TELEGRAM_OWNER / TELEGRAM_ADMINS must be numeric user ids: "${id}"`);
   }
 }
+// Discord (transport/discord.js) is off without a token, or with DISCORD_ENABLED=false.
+export const DISCORD_BOT_TOKEN = envStr('DISCORD_ENABLED', 'true').toLowerCase() !== 'false'
+  ? envStr('DISCORD_BOT_TOKEN', '') : '';
+export const DISCORD_OWNER = envStr('DISCORD_OWNER', '');
+// Shown to strangers so they can ask for access.
+export const DISCORD_CONTACT = envStr('DISCORD_CONTACT', '');
+export const DISCORD_ADMINS = envStr('DISCORD_ADMINS', '').split(',').map(s => s.trim()).filter(Boolean);
+for (const id of [DISCORD_OWNER, ...DISCORD_ADMINS].filter(Boolean)) {
+  if (!/^\d+$/.test(id)) {
+    throw new Error(`DISCORD_OWNER / DISCORD_ADMINS must be numeric user ids: "${id}"`);
+  }
+}
 export const WHATSAPP_ENABLED = envStr('WHATSAPP_ENABLED', 'true').toLowerCase() !== 'false';
-if (!WHATSAPP_ENABLED && !TELEGRAM_BOT_TOKEN) {
-  throw new Error('WHATSAPP_ENABLED=false needs Telegram enabled with a TELEGRAM_BOT_TOKEN, otherwise there is nothing to run');
+if (!WHATSAPP_ENABLED && !TELEGRAM_BOT_TOKEN && !DISCORD_BOT_TOKEN) {
+  throw new Error('WHATSAPP_ENABLED=false needs Telegram or Discord enabled with a bot token, otherwise there is nothing to run');
 }
 
 if (WHATSAPP_ENABLED && (!PHONE_NUMBER || !/^\d+$/.test(PHONE_NUMBER))) {

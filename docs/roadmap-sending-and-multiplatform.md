@@ -288,8 +288,12 @@ Still to do:
 
 ### Stage C: Discord
 
-**Status:** design approved by the owner 2026-12-25, not started. Do not build
-until the owner says so.
+**Status:** C1 built 2026-12-25, tests pass, not yet tried on real Discord.
+Servers the owner or a global admin owns are approved at once; all others wait,
+since seeing who added the bot would need the View Audit Log permission.
+`/admin` lists only admins seen since the last restart (listing members needs
+another privileged intent). C2 not started; do not
+build it until the owner says so.
 
 Shape:
 

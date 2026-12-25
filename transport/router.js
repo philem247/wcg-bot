@@ -85,7 +85,7 @@ const GAME_COMMANDS = new Set([
 
 // Every command handleCommand answers. Anything else is silently ignored
 // (another bot in the group may own it) — including the non-admin refusal.
-const KNOWN_COMMANDS = new Set([
+export const KNOWN_COMMANDS = new Set([
   ...GAME_COMMANDS,
   'ping', 'help', 'admin', 'stats', 'pending', 'addword', 'delword',
   'promote', 'demote', 'ban', 'unban', 'bans', 'vacuum',
